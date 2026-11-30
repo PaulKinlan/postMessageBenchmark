@@ -13,6 +13,7 @@ import {
   fmtMs,
   renderChannelWhiskerSvg,
   renderHypothesisStrip,
+  renderOriginComparison,
   renderRealworldScorecards,
   renderScalingCurveSvg,
 } from "/js/charts.js";
@@ -21,7 +22,11 @@ import { buildBenchmarkTasks, buildFocusedTasks, buildManualTask } from "/js/sui
 
 const $ = (id) => document.getElementById(id);
 
-const CROSS_ORIGIN_IFRAME_CASES = [
+const ORIGIN_COMPARISON_CASES = [
+  "iframe.same-origin-postmessage",
+  "iframe.same-origin-port",
+  "iframe.same-origin-transfer",
+  "iframe.sandbox-opaque",
   "iframe.cross-origin-postmessage",
   "iframe.cross-origin-port",
   "iframe.samesite-oac-off",
@@ -44,6 +49,7 @@ const state = {
   timerResolutionUs: measureTimerResolutionUs(),
   isolationMode: "isolated",
   activeSession: null,
+  submittedRunUrl: null,
   workSeed: null,
   clientElapsedMs: 0,
   visibilityChanges: 0,
@@ -52,6 +58,8 @@ const state = {
   running: false,
   abortController: null,
   yMode: "latency",
+  scalingGroup: "auto",
+  originCompareBytes: 64,
   whiskerBytes: 64,
   turnstileWidgetId: null,
   turnstileToken: null,
@@ -126,7 +134,7 @@ function renderEnvStrip() {
   if (crossIframesBtn) {
     crossIframesBtn.disabled = !peers.anyCrossOrigin;
     crossIframesBtn.title = peers.anyCrossOrigin
-      ? "Run cross-origin, Origin-Agent-Cluster (?0 vs ?1), cross-site eTLD+1 iframe, and process isolation benchmarks"
+      ? "Run same-origin baselines alongside cross-origin, Origin-Agent-Cluster (?0 vs ?1), cross-site eTLD+1 iframe, and process isolation benchmarks"
       : "Requires PEER_ORIGIN, OAC_PEER_ORIGIN, CROSS_SITE_PEER_ORIGIN, or localhost↔127.0.0.1";
   }
 
@@ -158,8 +166,9 @@ function renderEnvStrip() {
 
 function renderAllVisuals() {
   renderHypothesisStrip($("hypothesis-strip"), state.metrics);
-  renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode);
+  renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode, state.scalingGroup);
   renderChannelWhiskerSvg($("chart-whisker"), state.metrics, state.whiskerBytes);
+  renderOriginComparison($("origin-comparison"), state.metrics, state.originCompareBytes);
   renderRealworldScorecards($("realworld-cards"), state.metrics);
   renderTables();
   updateSubmitState();
@@ -276,7 +285,7 @@ function updateSubmitState() {
   $("btn-export-json").disabled = state.metrics.length === 0 || state.running;
   $("btn-export-csv").disabled = state.metrics.length === 0 || state.running;
   $("btn-submit-run").disabled = !hasOk || state.running || !state.activeSession;
-  if (!state.activeSession && hasOk) {
+  if (!state.activeSession && hasOk && !state.running && !state.submittedRunUrl) {
     $("submit-status").textContent =
       "Run executed in offline/un-sessioned mode (export JSON/CSV is enabled; reload online to submit to D1).";
   }
@@ -310,6 +319,7 @@ async function runTasks(tasks, presetLabel) {
 
   const session = await requestSession();
   state.activeSession = session;
+  state.submittedRunUrl = null;
   state.workSeed = session ? session.workSeed : randomHexClient(16);
 
   const visTracker = new VisibilityTracker();
@@ -402,6 +412,7 @@ async function submitRun() {
       return;
     }
     state.activeSession = null; // single-use session redeemed
+    state.submittedRunUrl = body.url || null;
     $("submit-status").innerHTML = `
       <span class="badge badge-ok">Stored (${esc(body.trustTier)})</span>
       Integrity score: <strong class="num">${esc(body.integrityScore)}/100</strong> ·
@@ -534,7 +545,7 @@ async function init() {
 
   $("btn-manual-cross-iframes")?.addEventListener("click", () => {
     if (state.running) return;
-    const tasks = buildFocusedTasks(CROSS_ORIGIN_IFRAME_CASES, {
+    const tasks = buildFocusedTasks(ORIGIN_COMPARISON_CASES, {
       presetId: "quick",
       capabilities: state.capabilities,
       config: state.config,
@@ -649,12 +660,22 @@ async function init() {
 
   $("scaling-ymode")?.addEventListener("change", (ev) => {
     state.yMode = ev.target.value;
-    renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode);
+    renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode, state.scalingGroup);
+  });
+
+  $("scaling-group")?.addEventListener("change", (ev) => {
+    state.scalingGroup = ev.target.value;
+    renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode, state.scalingGroup);
   });
 
   $("whisker-bytes")?.addEventListener("change", (ev) => {
     state.whiskerBytes = Number.parseInt(ev.target.value, 10) || 64;
     renderChannelWhiskerSvg($("chart-whisker"), state.metrics, state.whiskerBytes);
+  });
+
+  $("origin-compare-bytes")?.addEventListener("change", (ev) => {
+    state.originCompareBytes = Number.parseInt(ev.target.value, 10) || 64;
+    renderOriginComparison($("origin-comparison"), state.metrics, state.originCompareBytes);
   });
 
   $("tables-container").addEventListener("click", (ev) => {

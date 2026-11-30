@@ -99,6 +99,22 @@
       </div>
     </section>
 
+    <section aria-labelledby="results-origin-title">
+      <div class="chart-head">
+        <h2 id="results-origin-title">Same-Origin vs Cross-Origin Medians (Stored Runs)</h2>
+        <label>
+          Payload
+          <select id="results-origin-bytes" aria-label="Stored origin comparison payload size">
+            <option value="64" selected>64 B (Control)</option>
+            <option value="65536">64 KiB</option>
+            <option value="1048576">1 MiB</option>
+            <option value="4194304">4 MiB</option>
+          </select>
+        </label>
+      </div>
+      <div id="results-origin-comparison" class="realworld-grid"></div>
+    </section>
+
     <section class="contain-section" aria-labelledby="matrix-title">
       <h2 id="matrix-title">Summary Matrix</h2>
       <div id="summary-matrix-wrap"></div>

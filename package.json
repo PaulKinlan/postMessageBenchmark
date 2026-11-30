@@ -16,7 +16,7 @@
     "test:node": "vitest run --config vitest.node.config.ts",
     "test:worker": "vitest run",
     "test": "npm run sync:shared && npm run test:node && npm run test:worker",
-    "dev": "npm run sync:shared && wrangler dev --port 8787 --var SERVER_MODE:local",
+    "dev": "npm run sync:shared && wrangler dev --port 8787 --var SERVER_MODE:local --var PEER_ORIGIN:https://postmessage-benchmark-peer.kinlan-test.workers.dev --var OAC_PEER_ORIGIN:https://postmessage-benchmark-oac.kinlan-test.workers.dev",
     "deploy": "npm run build && wrangler deploy",
     "deploy:peers": "npm run build && wrangler deploy -c wrangler.peer.jsonc && wrangler deploy -c wrangler.oac.jsonc && wrangler pages deploy dist/etld-peer --project-name postmessage-bench-etld",
     "db:migrate:local": "wrangler d1 migrations apply postmessage-bench-db --local",

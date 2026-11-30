@@ -595,6 +595,18 @@ input[type="search"] {
   font-size: 1rem;
 }
 
+.chart-head h2 {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+section > .chart-head {
+  margin-top: 2.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+}
+
 .chart-svg {
   width: 100%;
   height: auto;

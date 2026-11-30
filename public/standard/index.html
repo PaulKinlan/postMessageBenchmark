@@ -91,7 +91,7 @@
 
         <div class="manual-strip">
           <span><strong>Cross-Origin &amp; Interactive Tests:</strong></span>
-          <button id="btn-manual-cross-iframes" class="btn btn-sm" type="button">Cross-Origin &amp; OAC Iframes</button>
+          <button id="btn-manual-cross-iframes" class="btn btn-sm" type="button">Same-Origin vs Cross-Origin Iframes</button>
           <button id="btn-manual-popup-same" class="btn btn-sm" type="button">Same-Origin Popup (<code>window.open</code>)</button>
           <button id="btn-manual-popup-cross" class="btn btn-sm" type="button">Cross-Origin Popup (<code>window.open</code>)</button>
           <button id="btn-manual-popup-etld" class="btn btn-sm" type="button">Cross-Site eTLD+1 Popup</button>
@@ -119,13 +119,23 @@
         <div class="chart-panel">
           <div class="chart-head">
             <h3>Payload Scaling (64 B → 16 MiB)</h3>
-            <label>
-              Metric
-              <select id="scaling-ymode" aria-label="Scaling Y axis metric">
-                <option value="latency" selected>Median RTT (ms)</option>
-                <option value="throughput">Throughput (MiB/s)</option>
-              </select>
-            </label>
+            <div class="submit-actions">
+              <label>
+                Series
+                <select id="scaling-group" aria-label="Scaling chart series group">
+                  <option value="auto" selected>Auto</option>
+                  <option value="core">Core IPC</option>
+                  <option value="origins">Origin Boundaries</option>
+                </select>
+              </label>
+              <label>
+                Metric
+                <select id="scaling-ymode" aria-label="Scaling Y axis metric">
+                  <option value="latency" selected>Median RTT (ms)</option>
+                  <option value="throughput">Throughput (MiB/s)</option>
+                </select>
+              </label>
+            </div>
           </div>
           <div id="chart-scaling"></div>
         </div>
@@ -146,6 +156,22 @@
           <div id="chart-whisker"></div>
         </div>
       </div>
+    </section>
+
+    <section aria-labelledby="origin-compare-title">
+      <div class="chart-head">
+        <h2 id="origin-compare-title">Same-Origin vs Cross-Origin Comparison</h2>
+        <label>
+          Payload
+          <select id="origin-compare-bytes" aria-label="Origin comparison payload size">
+            <option value="64" selected>64 B (Control)</option>
+            <option value="65536">64 KiB</option>
+            <option value="1048576">1 MiB</option>
+            <option value="4194304">4 MiB</option>
+          </select>
+        </label>
+      </div>
+      <div id="origin-comparison" class="realworld-grid"></div>
     </section>
 
     <section aria-labelledby="realworld-title">

@@ -1,5 +1,5 @@
 import { BENCHMARK_CATALOG, CATEGORIES, formatBytes } from "/shared/catalog.js";
-import { esc, fmtMs, renderCrossBrowserChart } from "/js/charts.js";
+import { esc, fmtMs, renderCrossBrowserChart, renderOriginComparison } from "/js/charts.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -72,9 +72,19 @@ async function refreshData() {
     renderSummaryMatrix(sumData.groups || []);
     renderRunsTable(resultsState.runs);
     renderComparisonChart();
+    renderOriginSummary();
   } catch (err) {
     $("results-status").textContent = `Failed to fetch results: ${err.message}`;
   }
+}
+
+function renderOriginSummary() {
+  const bytes = Number.parseInt($("results-origin-bytes")?.value || "64", 10) || 64;
+  renderOriginComparison(
+    $("results-origin-comparison"),
+    resultsState.summaries?.groups || [],
+    bytes,
+  );
 }
 
 function renderComparisonChart() {
@@ -217,10 +227,10 @@ async function init() {
     `<option value="">All categories</option>` +
     CATEGORIES.map((c) => `<option value="${esc(c.id)}">${esc(c.shortLabel)}</option>`).join("");
 
-  $("chart-case-select").innerHTML = BENCHMARK_CATALOG.filter((c) => !c.manualOnly)
+  $("chart-case-select").innerHTML = BENCHMARK_CATALOG
     .map(
       (c) =>
-        `<option value="${esc(c.caseId)}" ${c.caseId === "worker.postmessage-clone" ? "selected" : ""}>${esc(c.caseId)}</option>`,
+        `<option value="${esc(c.caseId)}" ${c.caseId === "worker.postmessage-clone" ? "selected" : ""}>${esc(c.caseId)}${c.manualOnly ? " (manual)" : ""}</option>`,
     )
     .join("");
 
@@ -231,6 +241,7 @@ async function init() {
 
   $("chart-case-select").addEventListener("change", renderComparisonChart);
   $("chart-bytes-select").addEventListener("change", renderComparisonChart);
+  $("results-origin-bytes")?.addEventListener("change", renderOriginSummary);
 
   $("runs-table-wrap").addEventListener("click", (ev) => {
     const tr = ev.target.closest("tr[data-run-id]");
