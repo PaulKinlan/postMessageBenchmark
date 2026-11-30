@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="PostBench methodology: measurement scopes, Clone vs Transfer semantics, COOP/COEP timer precision, and 6-layer anti-spoofing and trust-tier architecture.">
+  <title>Methodology &amp; Anti-Spoofing · PostBench</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="/">PostBench</a>
+      <nav class="primary-nav" aria-label="Primary">
+        <a href="/">Runner (Isolated)</a>
+        <a href="/standard/">Runner (Standard)</a>
+        <a href="/results/">Results Explorer</a>
+        <a href="/methodology/" aria-current="page">Methodology</a>
+        <a href="https://github.com/PaulKinlan/postMessageBenchmark">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container prose">
+    <p class="eyebrow">Methodology &amp; Trust Architecture</p>
+    <h1>How PostBench Measures Web IPC — and Why Results Are Hard to Spoof</h1>
+    <p class="lede">
+      Inspired by <a href="https://wasm-vs-js.com/methodology">wasm-vs-js.com</a> and
+      <a href="https://port-authority.dev/">port-authority.dev</a>, PostBench isolates scheduling floors,
+      serialization copies, zero-copy transfers, shared memory wakeups, and end-to-end real-world pipelines.
+    </p>
+
+    <h2>1. Testing the <code>wasm-vs-js.com</code> Hypothesis</h2>
+    <p>
+      On small control messages (<code>64 B</code>), Worker <code>postMessage()</code> and <code>MessagePort</code>
+      latencies sit around <code>0.05–0.30 ms</code>. When payload sizes climb to <code>1 MiB–16 MiB</code>,
+      structured cloning must allocate and copy the entire buffer across heaps while stalling the sender's
+      <code>postMessage()</code> call synchronously on the main thread. Transferring <code>ArrayBuffer</code> ownership
+      (<code>postMessage(msg, [buf])</code>) decouples the transfer latency from byte size and detaches the sender view
+      (<code>buf.byteLength === 0</code>).
+    </p>
+
+    <h2>2. Measurement Scopes &amp; Fair Comparisons</h2>
+    <div class="table-wrap">
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th scope="col">Scope</th>
+            <th scope="col">Timer Starts / Stops</th>
+            <th scope="col">What It Isolates</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Cold Start</strong></td>
+            <td>Right before <code>new Worker()</code> → first verified pong</td>
+            <td>Thread spawn, script fetch/parse, and first IPC round-trip.</td>
+          </tr>
+          <tr>
+            <td><strong>RTT Latency</strong></td>
+            <td>Pre-filled payload sent → receiver verifies checksum &amp; replies</td>
+            <td>Thread wakeup, IPC serialization/deserialization, and event-loop scheduling.</td>
+          </tr>
+          <tr>
+            <td><strong>Send-Block Time</strong></td>
+            <td>Immediately before → immediately after <code>postMessage()</code> returns</td>
+            <td>Synchronous main-thread CPU freeze caused by structured cloning on the sender side.</td>
+          </tr>
+          <tr>
+            <td><strong>Real-World Pipelines</strong></td>
+            <td>Full multi-step workload (500 RPCs, 20 video frames, UI-loaded relay, 8 MiB jank)</td>
+            <td>End-to-end FPS, dropped <code>requestAnimationFrame</code> ticks, Long Animation Frames, and batching vs chatty RPCs.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      <strong>Clone vs Transfer contract:</strong> For structured-clone variants, the sender sends the buffer and the
+      receiver reads &amp; verifies the deterministic FNV-1a windows and replies with a tiny checksum ack (avoiding an
+      artificial second megabyte allocation). For Transfer variants, the sender transfers ownership to the receiver,
+      asserts <code>ab.byteLength === 0</code> immediately, and the receiver transfers ownership back so the exact same
+      backing store is reused across iterations.
+    </p>
+
+    <h2>3. Dual-Mode Isolation (<code>/</code> vs <code>/standard/</code>)</h2>
+    <p>
+      Browsers gate <code>SharedArrayBuffer</code> and sub-5 µs <code>performance.now()</code> precision behind
+      Cross-Origin Isolation (<code>Cross-Origin-Opener-Policy: same-origin</code> +
+      <code>Cross-Origin-Embedder-Policy: require-corp</code>). However, <code>COOP: same-origin</code> intentionally
+      severs <code>window.opener</code> across cross-origin <code>window.open()</code> popups. PostBench therefore serves
+      an isolated primary runner at <code>/</code> and a non-isolated runner at <code>/standard/</code>.
+    </p>
+
+    <h2>4. Anti-Spoofing &amp; Trust-Tier Architecture</h2>
+    <p>
+      Any public browser benchmark runs on untrusted client hardware. No client-side script can prevent a user who
+      controls their own browser or OS debugger from tampering with clocks. PostBench addresses this honestly through
+      six layered server-enforced controls and transparent trust tiers:
+    </p>
+    <ol>
+      <li>
+        <strong>Single-Use HMAC-Signed Run Sessions:</strong> Before starting, the client calls
+        <code>POST /api/v1/sessions</code>. The Worker mints a random 128-bit <code>workSeed</code>, records
+        <code>issued_at_ms</code>, binds the server-observed User-Agent family and isolation mode, and returns an
+        HMAC-SHA256 signature. Sessions expire after 30 minutes and are atomically marked redeemed on first submission
+        (replay returns <code>409 Conflict</code>).
+      </li>
+      <li>
+        <strong>Server-Verified Proof-of-Execution Digests:</strong> Every iteration derives its deterministic payload
+        seed from <code>(workSeed, caseId, variant, iteration)</code>. Receivers inspect the transferred/cloned data
+        and return windowed FNV-1a checksums, chained into a 16-hex <code>proofDigest</code>. The Worker independently
+        recomputes <code>expectedDeterministicCaseProof()</code> using at most 12 KiB of scratch RAM—rejecting forged
+        or pre-canned payloads with <code>422 Unprocessable Entity</code>.
+      </li>
+      <li>
+        <strong>Wall-Clock Envelope Verification:</strong> Submissions claiming longer client execution or summed sample
+        work than elapsed server wall-clock time since session issuance are rejected with <code>422</code>.
+      </li>
+      <li>
+        <strong>Distribution &amp; Physical-Consistency Invariants:</strong> Rejects invalid order statistics
+        (<code>min &lt;= p50 &lt;= p95 &lt;= p99 &lt;= max</code>), inconsistent throughput calculations, and flags
+        physical impossibilities (cross-thread RTT &lt; 500 ns, 1 MiB worker clone faster than in-thread
+        <code>structuredClone</code>, failed transfer detachment, or high timer resolution without COOP/COEP).
+      </li>
+      <li>
+        <strong>Header Attestation, Visibility Tracking &amp; Bot Defense:</strong> Server-side UA &amp;
+        <code>Sec-CH-UA</code> checks catch mismatched client environment claims; <code>document.visibilitychange</code>
+        flags background-throttled tabs; daily-salted IP rate limits and optional Cloudflare Turnstile
+        (<code>siteverify</code>) defend against automated spam.
+      </li>
+      <li>
+        <strong>Separated Trust Tiers:</strong>
+        <ul>
+          <li><code>verified-ci</code> — Authenticated automated headless browser runs via Bearer <code>REPORTER_TOKEN</code>.</li>
+          <li><code>attested-browser</code> — Public browser runs passing session, proof, wall-clock, and physical checks.</li>
+          <li><code>local-dev</code> — Runs submitted to a local <code>wrangler dev</code> Worker.</li>
+          <li><code>flagged</code> — Runs with visibility taint, UA mismatch, or physical anomalies; stored for audit but excluded from default summary medians.</li>
+        </ul>
+      </li>
+    </ol>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <span>PostBench · Methodology &amp; Trust Architecture</span>
+      <span><a href="https://github.com/PaulKinlan/postMessageBenchmark">Source on GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>

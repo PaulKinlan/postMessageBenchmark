@@ -1,0 +1,31 @@
+{
+  "name": "postmessage-benchmark",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PostBench — Comprehensive cross-browser Web IPC and postMessage performance benchmark suite deployed on Cloudflare Workers + D1.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PaulKinlan/postMessageBenchmark.git"
+  },
+  "scripts": {
+    "sync:shared": "node scripts/sync-shared.mjs",
+    "build": "npm run sync:shared",
+    "cf-typegen": "wrangler types",
+    "typecheck": "tsc -p tsconfig.worker.json --noEmit",
+    "test:node": "vitest run --config vitest.node.config.ts",
+    "test:worker": "vitest run",
+    "test": "npm run sync:shared && npm run test:node && npm run test:worker",
+    "dev": "npm run sync:shared && wrangler dev --port 8787",
+    "deploy": "npm run build && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply postmessage-bench-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply postmessage-bench-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.8.47",
+    "@types/node": "^24.0.9",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.23.0"
+  }
+}

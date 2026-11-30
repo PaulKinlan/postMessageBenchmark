@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Explore cross-browser Web IPC and postMessage benchmark runs stored in Cloudflare D1, filtered by trust tier, browser engine, and isolation mode.">
+  <title>Results Explorer · PostBench</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="/">PostBench</a>
+      <nav class="primary-nav" aria-label="Primary">
+        <a href="/">Runner (Isolated)</a>
+        <a href="/standard/">Runner (Standard)</a>
+        <a href="/results/" aria-current="page">Results Explorer</a>
+        <a href="/methodology/">Methodology</a>
+        <a href="https://github.com/PaulKinlan/postMessageBenchmark">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section aria-labelledby="results-hero">
+      <p class="eyebrow">Cloudflare D1 Results Explorer</p>
+      <h1 id="results-hero">Cross-Browser Web IPC Benchmarks</h1>
+      <p class="lede">
+        Compare medians across browsers, operating systems, and isolation modes. By default, runs flagged by
+        physical-consistency or header-attestation checks are hidden from aggregate summaries.
+      </p>
+    </section>
+
+    <section aria-label="Filter stored results">
+      <search>
+        <form id="results-filter-form" class="controls-bar">
+          <label class="field">
+            Trust Tier
+            <select id="filter-trust" name="trust">
+              <option value="trusted" selected>Trusted (Verified CI + Attested + Local)</option>
+              <option value="verified-ci">Verified CI Only</option>
+              <option value="attested-browser">Attested Browser Only</option>
+              <option value="local-dev">Local Dev Only</option>
+              <option value="all">All (Including Flagged)</option>
+              <option value="flagged">Flagged Only</option>
+            </select>
+          </label>
+          <label class="field">
+            Browser
+            <select id="filter-browser" name="browser">
+              <option value="">All browsers</option>
+            </select>
+          </label>
+          <label class="field">
+            Isolation Mode
+            <select id="filter-isolation" name="isolation">
+              <option value="">All modes</option>
+              <option value="isolated">Isolated (COOP+COEP)</option>
+              <option value="standard">Standard</option>
+            </select>
+          </label>
+          <label class="field">
+            Category
+            <select id="filter-category" name="category">
+              <option value="">All categories</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" type="submit">Apply Filters</button>
+        </form>
+      </search>
+      <p id="results-status" class="stat-card-note" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="chart-title">
+      <h2 id="chart-title">Cross-Browser Comparison</h2>
+      <div class="chart-panel">
+        <div class="chart-head">
+          <h3>Median p50 RTT by Browser &amp; Isolation Mode</h3>
+          <div class="submit-actions">
+            <label>
+              Case
+              <select id="chart-case-select" aria-label="Case for cross-browser chart"></select>
+            </label>
+            <label>
+              Payload
+              <select id="chart-bytes-select" aria-label="Payload size for cross-browser chart">
+                <option value="64" selected>64 B</option>
+                <option value="65536">64 KiB</option>
+                <option value="1048576">1 MiB</option>
+                <option value="4194304">4 MiB</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div id="cross-browser-chart"></div>
+      </div>
+    </section>
+
+    <section class="contain-section" aria-labelledby="matrix-title">
+      <h2 id="matrix-title">Summary Matrix</h2>
+      <div id="summary-matrix-wrap"></div>
+    </section>
+
+    <section id="runs-section" class="contain-section" aria-labelledby="runs-title">
+      <h2 id="runs-title">Recent Run Records</h2>
+      <div id="runs-table-wrap"></div>
+    </section>
+  </main>
+
+  <dialog id="run-detail-dialog" class="detail-dialog" aria-labelledby="run-dialog-title">
+    <div class="dialog-head">
+      <h2 id="run-dialog-title">Run Details</h2>
+      <button id="run-dialog-close" class="btn btn-sm" type="button">Close</button>
+    </div>
+    <div id="run-dialog-body"></div>
+  </dialog>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <span>PostBench · D1 Results Explorer</span>
+      <span><a href="https://github.com/PaulKinlan/postMessageBenchmark">Source on GitHub</a></span>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/results-app.js"></script>
+</body>
+</html>

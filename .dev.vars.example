@@ -1,0 +1,11 @@
+# Copy to .dev.vars for local wrangler dev testing (never commit .dev.vars)
+# In production (SERVER_MODE=public), set secrets with:
+#   npx wrangler secret put SESSION_SIGNING_KEY
+#   npx wrangler secret put REPORTER_TOKEN
+#   npx wrangler secret put TURNSTILE_SECRET
+#   npx wrangler secret put IP_HASH_SALT
+
+SESSION_SIGNING_KEY=dev-local-session-signing-key-replace-in-prod
+REPORTER_TOKEN=dev-local-reporter-token-replace-in-prod
+TURNSTILE_SECRET=
+IP_HASH_SALT=dev-local-ip-salt-replace-in-prod

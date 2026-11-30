@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="PostBench: Run comprehensive cross-browser benchmarks for postMessage, Transferable objects, SharedArrayBuffer, MessageChannel, BroadcastChannel, Service Workers, iframes, popups, and real-world IPC pipelines.">
+  <title>PostBench · Web IPC &amp; postMessage Benchmark Suite</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="/">PostBench</a>
+      <nav class="primary-nav" aria-label="Primary">
+        <a href="/" aria-current="page">Runner (Isolated)</a>
+        <a href="/standard/">Runner (Standard)</a>
+        <a href="/results/">Results Explorer</a>
+        <a href="/methodology/">Methodology</a>
+        <a href="https://github.com/PaulKinlan/postMessageBenchmark">GitHub</a>
+      </nav>
+      <a class="mode-switch" href="/standard/">Switch to Standard Mode (for cross-origin popups)</a>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section aria-labelledby="hero-title">
+      <p class="eyebrow">Web Messaging &amp; Cross-Context IPC Suite · Cross-Origin Isolated</p>
+      <h1 id="hero-title">When does <code>postMessage()</code> actually become the bottleneck?</h1>
+      <p class="lede">
+        Measure every web IPC primitive directly in your browser across same-thread baselines, Dedicated Workers,
+        <code>Transferable</code> objects, <code>SharedArrayBuffer</code>, <code>SharedWorker</code>,
+        <code>ServiceWorker</code> (<code>postMessage</code> &amp; intercepted <code>fetch()</code>),
+        <code>BroadcastChannel</code>, storage handoffs, iframes, popups, and real-world app workloads.
+      </p>
+      <blockquote class="quote-callout" cite="https://wasm-vs-js.com/methodology">
+        <p>
+          "Is <code>postMessage</code> the bottleneck? Usually not for small control messages. Sending a small command
+          object and summary back across threads costs roughly <strong>0.05–0.30 ms</strong>. Messaging only dominates
+          when an app structured-clones megabytes of data per call instead of transferring <code>ArrayBuffer</code>
+          ownership or keeping state inside the worker."
+        </p>
+        <cite>
+          Hypothesis from <a href="https://wasm-vs-js.com/methodology">wasm-vs-js.com/methodology</a> ·
+          Context &amp; MessagePort patterns inspired by <a href="https://port-authority.dev/">port-authority.dev</a>
+        </cite>
+      </blockquote>
+    </section>
+
+    <div id="crash-banner" class="banner banner-error" hidden></div>
+
+    <section aria-label="Detected Browser Environment">
+      <div class="env-strip">
+        <div class="env-stat">
+          <span class="env-stat-label">Browser &amp; OS</span>
+          <span id="env-browser" class="env-stat-value">Detecting...</span>
+        </div>
+        <div class="env-stat">
+          <span class="env-stat-label">Concurrency</span>
+          <span id="env-cores" class="env-stat-value">—</span>
+        </div>
+        <div class="env-stat">
+          <span class="env-stat-label">Isolation Mode</span>
+          <span id="env-isolation" class="env-stat-value">—</span>
+        </div>
+        <div class="env-stat">
+          <span class="env-stat-label">Timer Resolution</span>
+          <span id="env-timer" class="env-stat-value num">—</span>
+        </div>
+        <div class="env-stat">
+          <span class="env-stat-label">Cross-Origin Peer</span>
+          <span id="env-peer" class="env-stat-value num">—</span>
+        </div>
+      </div>
+
+      <details class="panel">
+        <summary><strong>Browser IPC Capability Matrix</strong> (click to inspect detected APIs)</summary>
+        <div id="capability-grid" class="cap-grid"></div>
+      </details>
+    </section>
+
+    <section aria-labelledby="controls-title">
+      <h2 id="controls-title">Benchmark Controls</h2>
+      <div class="controls-bar">
+        <label class="field">
+          Preset
+          <select id="preset-select"></select>
+        </label>
+
+        <div class="field">
+          Categories
+          <div id="category-filters" class="category-pills"></div>
+        </div>
+
+        <div>
+          <button id="btn-run-suite" class="btn btn-primary" type="button">Run Selected Benchmarks</button>
+          <button id="btn-stop-suite" class="btn btn-danger" type="button" disabled>Stop</button>
+        </div>
+
+        <div class="manual-strip">
+          <span><strong>Interactive User-Gesture Tests:</strong></span>
+          <button id="btn-manual-popup-same" class="btn btn-sm" type="button">Same-Origin Popup (<code>window.open</code>)</button>
+          <button id="btn-manual-popup-cross" class="btn btn-sm" type="button">Cross-Origin Popup</button>
+          <button id="btn-manual-audioworklet" class="btn btn-sm" type="button">AudioWorklet Port RTT</button>
+        </div>
+      </div>
+
+      <div class="progress-wrap">
+        <progress id="progress-bar" class="progress-track" max="100" value="0"></progress>
+        <div class="progress-status">
+          <span id="progress-text">Ready. Keep this tab active while benchmarks run to avoid background timer throttling.</span>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="hypothesis-title">
+      <h2 id="hypothesis-title">Hypothesis Verdict: Small Control Messages vs Megabyte Clones</h2>
+      <div id="hypothesis-strip" class="hypothesis-grid"></div>
+    </section>
+
+    <section aria-labelledby="charts-title">
+      <h2 id="charts-title">Scaling Curves &amp; Channel Latency</h2>
+      <div class="chart-grid">
+        <div class="chart-panel">
+          <div class="chart-head">
+            <h3>Payload Scaling (64 B → 16 MiB)</h3>
+            <label>
+              Metric
+              <select id="scaling-ymode" aria-label="Scaling Y axis metric">
+                <option value="latency" selected>Median RTT (ms)</option>
+                <option value="throughput">Throughput (MiB/s)</option>
+              </select>
+            </label>
+          </div>
+          <div id="chart-scaling"></div>
+        </div>
+
+        <div class="chart-panel">
+          <div class="chart-head">
+            <h3>Channel Comparison (p50 Bar + p95 Whisker)</h3>
+            <label>
+              Payload
+              <select id="whisker-bytes" aria-label="Whisker chart payload size">
+                <option value="64" selected>64 B (Control)</option>
+                <option value="65536">64 KiB</option>
+                <option value="1048576">1 MiB</option>
+                <option value="4194304">4 MiB</option>
+              </select>
+            </label>
+          </div>
+          <div id="chart-whisker"></div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="realworld-title">
+      <h2 id="realworld-title">Real-World Application Scenarios</h2>
+      <div id="realworld-cards" class="realworld-grid"></div>
+    </section>
+
+    <section id="results-section" class="contain-section" aria-labelledby="tables-title">
+      <h2 id="tables-title">Detailed Benchmark Tables</h2>
+      <p class="stat-card-note">Click or press Enter on any row to inspect full percentile distributions, IQR, MAD, synchronous send-block latency, and its deterministic proof-of-execution digest.</p>
+      <div id="tables-container"></div>
+    </section>
+
+    <section aria-labelledby="submit-title">
+      <h2 id="submit-title">Verify, Submit &amp; Export</h2>
+      <div class="submit-bar">
+        <div>
+          <div id="turnstile-mount"></div>
+          <div id="submit-status" class="stat-card-note" aria-live="polite">
+            Runs bind to a single-use HMAC-SHA256 server session and verify deterministic payload checksums before storing in Cloudflare D1.
+          </div>
+        </div>
+        <div class="submit-actions">
+          <button id="btn-submit-run" class="btn btn-primary" type="button" disabled>Submit Verified Run to D1</button>
+          <button id="btn-export-json" class="btn" type="button" disabled>Export JSON</button>
+          <button id="btn-export-csv" class="btn" type="button" disabled>Export CSV</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="case-detail-dialog" class="detail-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head">
+      <h2 id="dialog-title">Case Details</h2>
+      <button id="dialog-close" class="btn btn-sm" type="button">Close</button>
+    </div>
+    <div id="dialog-body"></div>
+  </dialog>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <span>PostBench · Web IPC &amp; <code>postMessage</code> Benchmark Suite</span>
+      <span>
+        Inspired by <a href="https://wasm-vs-js.com/">wasm-vs-js.com</a> &amp;
+        <a href="https://port-authority.dev/">port-authority.dev</a> ·
+        <a href="https://github.com/PaulKinlan/postMessageBenchmark">Source on GitHub</a>
+      </span>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

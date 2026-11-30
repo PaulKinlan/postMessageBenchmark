@@ -1,0 +1,574 @@
+import { CATEGORIES, PRESETS, formatBytes, getCaseDefinition } from "/shared/catalog.js";
+import {
+  VisibilityTracker,
+  detectClientBrowser,
+  measureTimerResolutionUs,
+  probeCapabilities,
+  readAndClearCrashNote,
+  resolveCrossOriginPeer,
+} from "/js/env.js";
+import {
+  esc,
+  fmtMs,
+  renderChannelWhiskerSvg,
+  renderHypothesisStrip,
+  renderRealworldScorecards,
+  renderScalingCurveSvg,
+} from "/js/charts.js";
+import { executeBenchmarkQueue } from "/js/runner.js";
+import { buildBenchmarkTasks, buildManualTask } from "/js/suite.js";
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  config: {
+    suiteVersion: "1.0.0",
+    serverMode: "local",
+    peerOrigin: "",
+    turnstileSiteKey: "",
+    turnstileRequired: false,
+  },
+  capabilities: probeCapabilities(),
+  browserInfo: detectClientBrowser(),
+  timerResolutionUs: measureTimerResolutionUs(),
+  isolationMode: "isolated",
+  activeSession: null,
+  workSeed: null,
+  clientElapsedMs: 0,
+  visibilityChanges: 0,
+  presetId: "standard",
+  metrics: [],
+  running: false,
+  abortController: null,
+  yMode: "latency",
+  whiskerBytes: 64,
+  turnstileWidgetId: null,
+  turnstileToken: null,
+};
+
+function randomHexClient(byteLen = 16) {
+  const bytes = new Uint8Array(byteLen);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function renderEnvStrip() {
+  state.isolationMode = state.capabilities.crossOriginIsolated ? "isolated" : "standard";
+  const peer = resolveCrossOriginPeer(state.config.peerOrigin);
+
+  $("env-browser").textContent = `${state.browserInfo.browserFamily} ${state.browserInfo.browserVersion} · ${state.browserInfo.osFamily}`;
+  $("env-cores").textContent = state.browserInfo.hardwareConcurrency
+    ? `${state.browserInfo.hardwareConcurrency} logical cores`
+    : "Unknown";
+  $("env-isolation").innerHTML = state.capabilities.crossOriginIsolated
+    ? `<span class="badge badge-ok">Isolated (COOP+COEP)</span>`
+    : `<span class="badge badge-warn">Standard (non-isolated)</span>`;
+  $("env-timer").textContent =
+    state.timerResolutionUs !== null ? `~${state.timerResolutionUs} µs` : "Unavailable";
+  $("env-peer").textContent = peer || "Not configured";
+
+  const capList = Object.entries(state.capabilities)
+    .map(([name, ok]) => {
+      return `<div class="cap-item"><span>${esc(name)}</span><span class="badge ${ok ? "badge-ok" : "badge-muted"}">${ok ? "Yes" : "No"}</span></div>`;
+    })
+    .join("");
+  $("capability-grid").innerHTML = capList;
+
+  const crossPopupBtn = $("btn-manual-popup-cross");
+  if (crossPopupBtn) {
+    if (state.capabilities.crossOriginIsolated) {
+      crossPopupBtn.disabled = true;
+      crossPopupBtn.title = "Switch to Standard (/standard/) mode to test cross-origin window.open() popups";
+    } else if (!peer) {
+      crossPopupBtn.disabled = true;
+      crossPopupBtn.title = "Requires PEER_ORIGIN or localhost↔127.0.0.1";
+    } else {
+      crossPopupBtn.disabled = false;
+    }
+  }
+}
+
+function renderAllVisuals() {
+  renderHypothesisStrip($("hypothesis-strip"), state.metrics);
+  renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode);
+  renderChannelWhiskerSvg($("chart-whisker"), state.metrics, state.whiskerBytes);
+  renderRealworldScorecards($("realworld-cards"), state.metrics);
+  renderTables();
+  updateSubmitState();
+}
+
+function renderTables() {
+  const container = $("tables-container");
+  if (state.metrics.length === 0) {
+    container.innerHTML = `<p class="stat-card-note">No benchmark results yet. Choose a preset above and press <strong>Run Benchmarks</strong>.</p>`;
+    return;
+  }
+
+  const byCat = new Map(CATEGORIES.map((c) => [c.id, []]));
+  for (const m of state.metrics) {
+    if (!byCat.has(m.category)) byCat.set(m.category, []);
+    byCat.get(m.category).push(m);
+  }
+
+  const sections = [];
+  for (const cat of CATEGORIES) {
+    const rows = byCat.get(cat.id) || [];
+    if (rows.length === 0) continue;
+
+    const bodyRows = rows
+      .map((m) => {
+        const idx = state.metrics.indexOf(m);
+        const def = getCaseDefinition(m.caseId);
+        const variantStr = m.variant && m.variant !== "default" ? ` [${m.variant}]` : "";
+        const statusBadge =
+          m.status === "ok"
+            ? `<span class="badge badge-ok">ok</span>`
+            : m.status === "unsupported"
+              ? `<span class="badge badge-muted">unsupported</span>`
+              : m.status === "skipped"
+                ? `<span class="badge badge-warn">skipped</span>`
+                : `<span class="badge badge-error">error</span>`;
+
+        const noteOrSpeed =
+          m.status === "ok"
+            ? m.throughputMbps !== null
+              ? `${m.throughputMbps.toFixed(1)} MiB/s`
+              : m.sendBlockP50Ms !== null
+                ? `send ${fmtMs(m.sendBlockP50Ms)}`
+                : "—"
+            : m.meta?.reason || "—";
+
+        return `
+          <tr class="clickable" tabindex="0" data-metric-index="${idx}">
+            <td><strong>${esc(def ? def.label : m.caseId)}</strong><span class="mono">${esc(variantStr)}</span><br><small class="mono">${esc(m.caseId)}</small></td>
+            <td class="num">${esc(formatBytes(m.payloadBytes))}</td>
+            <td>${statusBadge}</td>
+            <td class="num">${m.status === "ok" ? esc(fmtMs(m.p50Ms)) : "—"}</td>
+            <td class="num">${m.status === "ok" ? esc(fmtMs(m.p95Ms)) : "—"}</td>
+            <td class="num">${m.status === "ok" ? esc(fmtMs(m.p99Ms)) : "—"}</td>
+            <td class="num">${esc(noteOrSpeed)}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    sections.push(`
+      <div class="table-wrap">
+        <table class="bench-table">
+          <caption>${esc(cat.label)}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Benchmark Case</th>
+              <th scope="col" class="num">Payload</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="num">p50 RTT</th>
+              <th scope="col" class="num">p95 RTT</th>
+              <th scope="col" class="num">p99 RTT</th>
+              <th scope="col" class="num">Throughput / Note</th>
+            </tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </div>
+    `);
+  }
+
+  container.innerHTML = sections.join("");
+}
+
+function openMetricDialog(metric) {
+  const dlg = $("case-detail-dialog");
+  const def = getCaseDefinition(metric.caseId);
+  $("dialog-title").textContent = `${def ? def.label : metric.caseId} (${formatBytes(metric.payloadBytes)})`;
+  const cleanCopy = { ...metric };
+  $("dialog-body").innerHTML = `
+    <p>${esc(def ? def.description : "")}</p>
+    <p class="num">
+      <strong>Status:</strong> ${esc(metric.status)} ·
+      <strong>Variant:</strong> ${esc(metric.variant)} ·
+      <strong>Iterations:</strong> ${esc(metric.iterations)}
+      ${metric.proofDigest ? ` · <strong>Proof:</strong> <code>${esc(metric.proofDigest)}</code>` : ""}
+    </p>
+    ${
+      metric.status === "ok"
+        ? `<p class="num">
+             min ${esc(fmtMs(metric.minMs))} · p50 ${esc(fmtMs(metric.p50Ms))} ·
+             p95 ${esc(fmtMs(metric.p95Ms))} · p99 ${esc(fmtMs(metric.p99Ms))} ·
+             max ${esc(fmtMs(metric.maxMs))} · IQR ${esc(fmtMs(metric.iqrMs))} · MAD ${esc(fmtMs(metric.madMs))}
+           </p>`
+        : ""
+    }
+    <pre tabindex="0"><code>${esc(JSON.stringify(cleanCopy, null, 2))}</code></pre>
+  `;
+  dlg.showModal();
+}
+
+function updateSubmitState() {
+  const hasOk = state.metrics.some((m) => m.status === "ok");
+  $("btn-export-json").disabled = state.metrics.length === 0 || state.running;
+  $("btn-export-csv").disabled = state.metrics.length === 0 || state.running;
+  $("btn-submit-run").disabled = !hasOk || state.running || !state.activeSession;
+  if (!state.activeSession && hasOk) {
+    $("submit-status").textContent =
+      "Run executed in offline/un-sessioned mode (export JSON/CSV is enabled; reload online to submit to D1).";
+  }
+}
+
+async function requestSession() {
+  try {
+    const resp = await fetch("/api/v1/sessions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        isolationMode: state.isolationMode,
+        suiteVersion: state.config.suiteVersion || "1.0.0",
+      }),
+    });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  }
+}
+
+async function runTasks(tasks, presetLabel) {
+  if (state.running) return;
+  state.running = true;
+  state.presetId = presetLabel;
+  state.abortController = new AbortController();
+  $("btn-run-suite").disabled = true;
+  $("btn-stop-suite").disabled = false;
+  $("submit-status").textContent = "";
+
+  const session = await requestSession();
+  state.activeSession = session;
+  state.workSeed = session ? session.workSeed : randomHexClient(16);
+
+  const visTracker = new VisibilityTracker();
+  visTracker.start();
+  const runStart = performance.now();
+
+  $("progress-bar").value = 0;
+  $("progress-text").textContent = `Starting ${tasks.length} benchmark tasks...`;
+
+  try {
+    await executeBenchmarkQueue(tasks, {
+      workSeed: state.workSeed,
+      signal: state.abortController.signal,
+      onCaseStart: (task, idx, total) => {
+        $("progress-text").textContent = `Running [${idx + 1}/${total}] ${task.caseId} (${formatBytes(task.payloadBytes)})...`;
+      },
+      onCaseComplete: (metric, idx, total) => {
+        // Replace existing matching (caseId, variant, payloadBytes) or append
+        const existingIdx = state.metrics.findIndex(
+          (m) =>
+            m.caseId === metric.caseId &&
+            m.variant === metric.variant &&
+            m.payloadBytes === metric.payloadBytes,
+        );
+        if (existingIdx >= 0) state.metrics[existingIdx] = metric;
+        else state.metrics.push(metric);
+
+        $("progress-bar").value = Math.round(((idx + 1) / total) * 100);
+        renderAllVisuals();
+      },
+    });
+  } finally {
+    state.clientElapsedMs = Math.round((performance.now() - runStart) * 100) / 100;
+    state.visibilityChanges = visTracker.stop();
+    visTracker.destroy();
+    state.running = false;
+    state.abortController = null;
+    $("btn-run-suite").disabled = false;
+    $("btn-stop-suite").disabled = true;
+    $("progress-text").textContent = `Finished ${state.metrics.filter((m) => m.status === "ok").length} passed cases in ${(state.clientElapsedMs / 1000).toFixed(1)} s.`;
+    updateSubmitState();
+  }
+}
+
+function buildSubmissionPayload() {
+  const okCount = state.metrics.filter((m) => m.status === "ok").length;
+  const casesForUpload = state.metrics.map(({ samplesMs: _drop, ...rest }) => rest);
+  return {
+    sessionId: state.activeSession ? state.activeSession.sessionId : null,
+    sessionSignature: state.activeSession ? state.activeSession.signature : null,
+    turnstileToken: state.turnstileToken,
+    suiteVersion: state.config.suiteVersion || "1.0.0",
+    preset: state.presetId,
+    isolationMode: state.isolationMode,
+    clientElapsedMs: state.clientElapsedMs,
+    envInfo: {
+      browserFamily: state.browserInfo.browserFamily,
+      browserVersion: state.browserInfo.browserVersion,
+      osFamily: state.browserInfo.osFamily,
+      deviceClass: state.browserInfo.deviceClass,
+      hardwareConcurrency: state.browserInfo.hardwareConcurrency,
+      crossOriginIsolated: state.capabilities.crossOriginIsolated,
+      timerResolutionUs: state.timerResolutionUs,
+      visibilityChanges: state.visibilityChanges,
+      capabilities: state.capabilities,
+    },
+    cases: casesForUpload,
+    summary: {
+      totalCases: state.metrics.length,
+      passedCases: okCount,
+    },
+  };
+}
+
+async function submitRun() {
+  if (!state.activeSession) return;
+  $("btn-submit-run").disabled = true;
+  $("submit-status").textContent = "Verifying proof digests and submitting to Cloudflare D1...";
+
+  try {
+    const payload = buildSubmissionPayload();
+    const resp = await fetch("/api/v1/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const body = await resp.json();
+    if (!resp.ok) {
+      $("submit-status").innerHTML = `<span class="badge badge-error">Rejected (${resp.status})</span> ${esc(body.error || "Unknown error")}`;
+      return;
+    }
+    state.activeSession = null; // single-use session redeemed
+    $("submit-status").innerHTML = `
+      <span class="badge badge-ok">Stored (${esc(body.trustTier)})</span>
+      Integrity score: <strong class="num">${esc(body.integrityScore)}/100</strong> ·
+      <a href="${esc(body.url)}">View stored run (${esc(body.runId)})</a>
+    `;
+  } catch (err) {
+    $("submit-status").innerHTML = `<span class="badge badge-error">Network error</span> ${esc(err.message)}`;
+  } finally {
+    if (globalThis.turnstile && state.turnstileWidgetId !== null) {
+      try {
+        globalThis.turnstile.reset(state.turnstileWidgetId);
+        state.turnstileToken = null;
+      } catch {
+        // ignore reset error
+      }
+    }
+    updateSubmitState();
+  }
+}
+
+function downloadFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function mountTurnstileIfConfigured() {
+  const siteKey = state.config.turnstileSiteKey;
+  const mount = $("turnstile-mount");
+  if (!siteKey || !mount) return;
+
+  const script = document.createElement("script");
+  script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+  script.async = true;
+  script.onload = () => {
+    if (globalThis.turnstile) {
+      state.turnstileWidgetId = globalThis.turnstile.render(mount, {
+        sitekey: siteKey,
+        action: "submit_benchmark",
+        callback: (token) => {
+          state.turnstileToken = token;
+        },
+        "expired-callback": () => {
+          state.turnstileToken = null;
+        },
+      });
+    }
+  };
+  document.head.append(script);
+}
+
+async function init() {
+  const crashNote = readAndClearCrashNote();
+  if (crashNote) {
+    const banner = $("crash-banner");
+    banner.hidden = false;
+    banner.innerHTML = `<strong>Previous run stopped early:</strong> Browser interrupted during <code>${esc(crashNote.caseId)}</code> (${esc(formatBytes(crashNote.payloadBytes))}).`;
+  }
+
+  try {
+    const resp = await fetch("/api/v1/config");
+    if (resp.ok) {
+      state.config = await resp.json();
+    }
+  } catch {
+    // offline or static preview
+  }
+
+  renderEnvStrip();
+  mountTurnstileIfConfigured();
+
+  // Populate category checkboxes
+  const catWrap = $("category-filters");
+  catWrap.innerHTML = CATEGORIES.map(
+    (c) => `<label><input type="checkbox" name="cat" value="${esc(c.id)}" checked> ${esc(c.shortLabel)}</label>`,
+  ).join("");
+
+  // Populate preset select
+  const presetSelect = $("preset-select");
+  presetSelect.innerHTML = Object.values(PRESETS)
+    .map((p) => `<option value="${esc(p.id)}" ${p.id === "standard" ? "selected" : ""}>${esc(p.label)}</option>`)
+    .join("");
+
+  $("btn-run-suite").addEventListener("click", () => {
+    const presetId = $("preset-select").value;
+    const selectedCats = [...document.querySelectorAll('input[name="cat"]:checked')].map(
+      (el) => el.value,
+    );
+    if (selectedCats.length === 0) return;
+    state.metrics = [];
+    renderAllVisuals();
+    const tasks = buildBenchmarkTasks({
+      presetId,
+      selectedCategories: selectedCats,
+      capabilities: state.capabilities,
+      config: state.config,
+    });
+    void runTasks(tasks, presetId);
+  });
+
+  $("btn-stop-suite").addEventListener("click", () => {
+    if (state.abortController) {
+      state.abortController.abort();
+      $("progress-text").textContent = "Stopping after current operation...";
+    }
+  });
+
+  $("btn-manual-popup-same")?.addEventListener("click", () => {
+    if (state.running) return;
+    const modeQuery = state.capabilities.crossOriginIsolated ? "" : "?mode=standard";
+    const popup = window.open(
+      `${location.origin}/receivers/popup.html${modeQuery}`,
+      "postbench_popup",
+      "popup,width=420,height=260",
+    );
+    if (!popup) {
+      $("progress-text").textContent = "Same-origin popup was blocked by the browser popup blocker.";
+      return;
+    }
+    const tasks = buildManualTask("popup.same-origin-port", state.capabilities, state.config, {
+      popup,
+      targetOrigin: location.origin,
+    });
+    void runTasks(tasks, "manual");
+  });
+
+  $("btn-manual-popup-cross")?.addEventListener("click", () => {
+    if (state.running) return;
+    const peer = resolveCrossOriginPeer(state.config.peerOrigin);
+    if (!peer || state.capabilities.crossOriginIsolated) {
+      $("progress-text").textContent = "Cross-origin popup requires /standard/ mode and a reachable cross-origin peer.";
+      return;
+    }
+    const popup = window.open(
+      `${peer}/receivers/popup.html?mode=standard`,
+      "postbench_popup",
+      "popup,width=420,height=260",
+    );
+    if (!popup) {
+      $("progress-text").textContent = "Cross-origin popup was blocked by the browser popup blocker.";
+      return;
+    }
+    const tasks = buildManualTask("popup.cross-origin-port", state.capabilities, state.config, {
+      popup,
+      targetOrigin: peer,
+    });
+    void runTasks(tasks, "manual");
+  });
+
+  $("btn-manual-audioworklet")?.addEventListener("click", () => {
+    if (state.running) return;
+    if (!state.capabilities.audioWorklet) {
+      $("progress-text").textContent = "AudioWorklet is unavailable in this browser.";
+      return;
+    }
+    const audioCtx = new AudioContext();
+    const resumePromise = audioCtx.resume();
+    const tasks = buildManualTask("audioworklet.port-rtt", state.capabilities, state.config, {
+      audioCtx,
+      resumePromise,
+    });
+    void runTasks(tasks, "manual");
+  });
+
+  $("scaling-ymode")?.addEventListener("change", (ev) => {
+    state.yMode = ev.target.value;
+    renderScalingCurveSvg($("chart-scaling"), state.metrics, state.yMode);
+  });
+
+  $("whisker-bytes")?.addEventListener("change", (ev) => {
+    state.whiskerBytes = Number.parseInt(ev.target.value, 10) || 64;
+    renderChannelWhiskerSvg($("chart-whisker"), state.metrics, state.whiskerBytes);
+  });
+
+  $("tables-container").addEventListener("click", (ev) => {
+    const tr = ev.target.closest("tr[data-metric-index]");
+    if (!tr) return;
+    const metric = state.metrics[Number.parseInt(tr.dataset.metricIndex, 10)];
+    if (metric) openMetricDialog(metric);
+  });
+
+  $("tables-container").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const tr = ev.target.closest("tr[data-metric-index]");
+    if (!tr) return;
+    ev.preventDefault();
+    const metric = state.metrics[Number.parseInt(tr.dataset.metricIndex, 10)];
+    if (metric) openMetricDialog(metric);
+  });
+
+  $("dialog-close").addEventListener("click", () => {
+    $("case-detail-dialog").close();
+  });
+
+  $("btn-submit-run").addEventListener("click", () => void submitRun());
+
+  $("btn-export-json").addEventListener("click", () => {
+    downloadFile(
+      `postbench-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.json`,
+      JSON.stringify(buildSubmissionPayload(), null, 2),
+      "application/json",
+    );
+  });
+
+  $("btn-export-csv").addEventListener("click", () => {
+    const header = "caseId,variant,category,scope,payloadBytes,iterations,status,minMs,p50Ms,p95Ms,p99Ms,maxMs,sendBlockP50Ms,throughputMbps,proofDigest";
+    const rows = state.metrics.map((m) =>
+      [
+        m.caseId,
+        m.variant,
+        m.category,
+        m.scope,
+        m.payloadBytes,
+        m.iterations,
+        m.status,
+        m.minMs ?? "",
+        m.p50Ms ?? "",
+        m.p95Ms ?? "",
+        m.p99Ms ?? "",
+        m.maxMs ?? "",
+        m.sendBlockP50Ms ?? "",
+        m.throughputMbps ?? "",
+        m.proofDigest ?? "",
+      ].join(","),
+    );
+    downloadFile("postbench-results.csv", [header, ...rows].join("\n"), "text/csv");
+  });
+
+  renderAllVisuals();
+}
+
+void init();
