@@ -1,4 +1,4 @@
-import { computeCaseProof, derivePayloadSeed, fillDeterministicBytes } from "/shared/proof.js";
+import { computeCaseProof, computePayloadChecksum, derivePayloadSeed, fillDeterministicBytes } from "/shared/proof.js";
 import { computeThroughputMiBs, summarizeSamples } from "/shared/stats.js";
 import {
   buildChunkedReadableStream,
@@ -644,6 +644,124 @@ export async function runWorkerCase({ caseId, payloadBytes, warmup, iterations, 
         teardown: async (ctx) => {
           ctx.portClient.close();
           await ctx.audio.close();
+        },
+      });
+    }
+
+    case "worker.roundtrip-clone-both-ways":
+      return runSampleLoop({
+        caseId,
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        setup: () => ({
+          client: createRpcWorkerClient("/receivers/worker-echo.js", { type: "module" }),
+          buf: new Uint8Array(payloadBytes),
+          phases: { outboundMs: [], returnMs: [] },
+        }),
+        step: async (ctx, _i, seed, isTimed) => {
+          fillDeterministicBytes(ctx.buf, seed);
+          const t0Abs = performance.timeOrigin + performance.now();
+          const t0 = performance.now();
+          const { promise, sendBlockMs } = ctx.client.sendWithSendTime({
+            type: "ping-clone-rt",
+            seed,
+            buf: ctx.buf,
+            workMs: 0,
+          });
+          const res = await promise;
+          const t1 = performance.now();
+          const t1Abs = performance.timeOrigin + t1;
+          const returnedU8 =
+            res.buf instanceof Uint8Array ? res.buf : new Uint8Array(res.buf);
+          const checksum = computePayloadChecksum(returnedU8, seed >>> 0);
+          if (isTimed && typeof res.tRecv === "number" && typeof res.tSend === "number") {
+            ctx.phases.outboundMs.push(Math.max(0, res.tRecv - t0Abs));
+            ctx.phases.returnMs.push(Math.max(0, t1Abs - res.tSend));
+          }
+          if (isTimed) {
+            ctx.meta = {
+              symmetricCloneBothWays: true,
+              avgOutboundMs:
+                ctx.phases.outboundMs.length > 0
+                  ? Math.round((ctx.phases.outboundMs.reduce((a, b) => a + b, 0) / ctx.phases.outboundMs.length) * 1000) / 1000
+                  : null,
+              avgReturnMs:
+                ctx.phases.returnMs.length > 0
+                  ? Math.round((ctx.phases.returnMs.reduce((a, b) => a + b, 0) / ctx.phases.returnMs.length) * 1000) / 1000
+                  : null,
+            };
+          }
+          return { rttMs: t1 - t0, sendBlockMs, checksum };
+        },
+        teardown: (ctx) => ctx.client.close(),
+      });
+
+    case "worker.state-resident-rpc":
+      return runSampleLoop({
+        caseId,
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        setup: async () => {
+          const client = createRpcWorkerClient("/receivers/worker-echo.js", { type: "module" });
+          await client.call({ type: "resident-init", size: payloadBytes, seed: 42 }).promise;
+          return { client, meta: { residentBytes: payloadBytes } };
+        },
+        step: async (ctx, _i, seed) => {
+          const t0 = performance.now();
+          const { promise, sendBlockMs } = ctx.client.sendWithSendTime({
+            type: "resident-op",
+            seed,
+            tag: "resident",
+            workMs: 0,
+          });
+          const res = await promise;
+          const t1 = performance.now();
+          return { rttMs: t1 - t0, sendBlockMs, checksum: res.checksum };
+        },
+        teardown: (ctx) => ctx.client.close(),
+      });
+
+    case "worker.offscreencanvas-handoff": {
+      if (!capabilities.offscreenCanvasControl) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "unsupported",
+          "HTMLCanvasElement.transferControlToOffscreen() unavailable",
+        );
+      }
+      return runSampleLoop({
+        caseId,
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        step: async (_ctx, _i, seed) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 640;
+          canvas.height = 360;
+          const worker = new Worker("/receivers/worker-echo.js", { type: "module" });
+          try {
+            const t0 = performance.now();
+            const offscreen = canvas.transferControlToOffscreen();
+            const ack = waitForMessage(worker, (d) => d && d.type === "offscreen-ack", 8000);
+            worker.postMessage(
+              { type: "offscreen-attach", seq: 1, seed, canvas: offscreen, tag: "offscreen-handoff" },
+              [offscreen],
+            );
+            const ev = await ack;
+            const t1 = performance.now();
+            return { rttMs: t1 - t0, checksum: ev.data.checksum };
+          } finally {
+            worker.terminate();
+          }
         },
       });
     }

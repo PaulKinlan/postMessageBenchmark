@@ -1,8 +1,12 @@
 import { handleApiRoute } from "./api.ts";
 import { type AppEnv, resolveServerMode } from "./integrity.ts";
 
-function buildCsp(env: AppEnv): string {
-  const peerOrigin = (env.PEER_ORIGIN ?? "").trim();
+function buildCsp(env: AppEnv, serverMode: "local" | "public"): string {
+  const peerOrigins = [
+    (env.PEER_ORIGIN ?? "").trim(),
+    (env.OAC_PEER_ORIGIN ?? "").trim(),
+    (env.CROSS_SITE_PEER_ORIGIN ?? "").trim(),
+  ].filter(Boolean);
   const hasTurnstile = Boolean(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SITE_KEY.trim().length > 0);
 
   const scriptSrc = ["'self'"];
@@ -14,10 +18,12 @@ function buildCsp(env: AppEnv): string {
     frameSrc.push("https://challenges.cloudflare.com");
   }
 
-  if (peerOrigin) {
-    frameSrc.push(peerOrigin);
-    connectSrc.push(peerOrigin);
-  } else {
+  for (const origin of peerOrigins) {
+    frameSrc.push(origin);
+    connectSrc.push(origin);
+  }
+
+  if (serverMode === "local" || peerOrigins.length === 0) {
     // Allow local loopback peer testing between localhost <-> 127.0.0.1 in development.
     frameSrc.push("http://127.0.0.1:*", "http://localhost:*");
     connectSrc.push("http://127.0.0.1:*", "http://localhost:*");
@@ -47,23 +53,32 @@ function isStandardModeRequest(url: URL): boolean {
   return false;
 }
 
-function applySecurityHeaders(response: Response, url: URL, env: AppEnv): Response {
+function applySecurityHeaders(response: Response, url: URL, env: AppEnv, serverMode: "local" | "public"): Response {
   const headers = new Headers(response.headers);
   const standardMode = isStandardModeRequest(url);
+  const oacParam = url.searchParams.get("oac");
 
   if (!standardMode) {
     headers.set("cross-origin-opener-policy", "same-origin");
     headers.set("cross-origin-embedder-policy", "require-corp");
+    headers.set("origin-agent-cluster", oacParam === "0" ? "?0" : "?1");
   } else {
     headers.delete("cross-origin-opener-policy");
     headers.delete("cross-origin-embedder-policy");
+    if (oacParam === "0") {
+      headers.set("origin-agent-cluster", "?0");
+    } else if (oacParam === "1") {
+      headers.set("origin-agent-cluster", "?1");
+    } else {
+      headers.delete("origin-agent-cluster");
+    }
   }
 
   headers.set("cross-origin-resource-policy", "cross-origin");
   headers.set("x-content-type-options", "nosniff");
   headers.set("referrer-policy", "no-referrer");
   headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
-  headers.set("content-security-policy", buildCsp(env));
+  headers.set("content-security-policy", buildCsp(env, serverMode));
 
   if (url.pathname.startsWith("/receivers/") || url.pathname.startsWith("/shared/")) {
     headers.set("access-control-allow-origin", "*");
@@ -103,7 +118,7 @@ export default {
       }
 
       const assetResponse = await env.ASSETS.fetch(request);
-      return applySecurityHeaders(assetResponse, url, env);
+      return applySecurityHeaders(assetResponse, url, env, serverMode);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown internal error";
       console.error(

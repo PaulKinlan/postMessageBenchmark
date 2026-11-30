@@ -9,6 +9,37 @@ import {
 const broadcastCleanups = [];
 let stateStore = null;
 let idbPromise = null;
+let residentBuf = null;
+let attachedOffscreenCtx = null;
+let scratchCanvasCtx = null;
+let scratchCanvas = null;
+
+function spinWorkMs(u8, workMs) {
+  let acc = 0;
+  if (u8 && u8.byteLength > 0) {
+    for (let i = 0; i < u8.byteLength; i += 256) {
+      acc = (acc + u8[i]) | 0;
+    }
+  }
+  if (workMs > 0) {
+    const target = performance.now() + workMs;
+    while (performance.now() < target) {
+      acc = (acc * 1664525 + 1013904223) | 0;
+    }
+  }
+  return acc >>> 0;
+}
+
+function drawBenchScene(ctx, width, height, seed, frameIdx) {
+  ctx.fillStyle = `rgb(${(seed + frameIdx * 7) & 63}, ${(seed >>> 8) & 63}, 40)`;
+  ctx.fillRect(0, 0, width, height);
+  for (let i = 0; i < 16; i++) {
+    const x = ((seed + i * 37 + frameIdx * 19) % Math.max(1, width - 80));
+    const y = ((seed + i * 53 + frameIdx * 13) % Math.max(1, height - 60));
+    ctx.fillStyle = `rgb(${(seed + i * 29) & 255}, ${(seed + i * 71) & 255}, 210)`;
+    ctx.fillRect(x, y, 64, 42);
+  }
+}
 
 function openBenchIdb() {
   if (!idbPromise) {
@@ -510,6 +541,149 @@ async function handleMessage(msg, reply) {
       }
       port.close();
       reply({ type: "rw-port-bench-done", samples, checksums });
+      return;
+    }
+
+    case "ping-clone-rt": {
+      const tRecv = performance.timeOrigin + performance.now();
+      const u8 = asUint8Array(msg.buf);
+      if (!u8) {
+        reply({ type: "error", seq: msg.seq, error: "Missing buffer" });
+        return;
+      }
+      const checksum = computePayloadChecksum(u8, msg.seed >>> 0);
+      const workAcc = msg.workMs ? spinWorkMs(u8, msg.workMs) : 0;
+      const out = msg.workMs
+        ? computeEchoTagChecksum(msg.seed >>> 0, msg.tag || "rw-breakeven")
+        : checksum;
+      const tSend = performance.timeOrigin + performance.now();
+      // Clone full buffer back intentionally (no transfer list)
+      reply({ type: "pong", seq: msg.seq, checksum: out, workAcc, buf: u8, tRecv, tSend });
+      return;
+    }
+
+    case "ping-transfer-work": {
+      const tRecv = performance.timeOrigin + performance.now();
+      const u8 = asUint8Array(msg.buf);
+      if (!u8) {
+        reply({ type: "error", seq: msg.seq, error: "Missing buffer" });
+        return;
+      }
+      const workAcc = spinWorkMs(u8, msg.workMs || 0);
+      const out = msg.tag
+        ? computeEchoTagChecksum(msg.seed >>> 0, msg.tag)
+        : computePayloadChecksum(u8, msg.seed >>> 0);
+      const tSend = performance.timeOrigin + performance.now();
+      reply({ type: "pong", seq: msg.seq, checksum: out, workAcc, buf: u8.buffer, tRecv, tSend }, [u8.buffer]);
+      return;
+    }
+
+    case "resident-init": {
+      residentBuf = new Uint8Array(msg.size >>> 0);
+      fillDeterministicBytes(residentBuf, msg.seed >>> 0);
+      reply({ type: "resident-ready", seq: msg.seq, byteLength: residentBuf.byteLength });
+      return;
+    }
+
+    case "resident-op": {
+      const workAcc = spinWorkMs(residentBuf, msg.workMs || 0);
+      const checksum = computeEchoTagChecksum(msg.seed >>> 0, msg.tag || "resident");
+      reply({ type: "pong", seq: msg.seq, checksum, workAcc });
+      return;
+    }
+
+    case "sab-work-attach": {
+      const control = new Int32Array(msg.controlSab);
+      const data = new Uint8Array(msg.dataSab);
+      let lastSeq = Atomics.load(control, 0);
+      reply({ type: "sab-ready" });
+      while (true) {
+        const waitRes = Atomics.wait(control, 0, lastSeq);
+        if (waitRes === "not-equal" || waitRes === "ok") {
+          const seq = Atomics.load(control, 0);
+          if (seq === -1) {
+            reply({ type: "sab-stopped" });
+            return;
+          }
+          if (seq === lastSeq) continue;
+          lastSeq = seq;
+          const len = Atomics.load(control, 2) >>> 0;
+          const seed = Atomics.load(control, 3) >>> 0;
+          const workUs = Atomics.load(control, 5) >>> 0;
+          const h = fnv1a32(data.subarray(0, len), seed);
+          const acc = workUs > 0 ? spinWorkMs(data.subarray(0, len), workUs / 1000) : 0;
+          Atomics.store(control, 4, h | 0);
+          Atomics.store(control, 6, acc | 0);
+          Atomics.store(control, 1, seq);
+          Atomics.notify(control, 1, 1);
+        }
+      }
+    }
+
+    case "offscreen-attach": {
+      const canvas = msg.canvas;
+      attachedOffscreenCtx = canvas ? canvas.getContext("2d") : null;
+      if (attachedOffscreenCtx) {
+        drawBenchScene(attachedOffscreenCtx, canvas.width, canvas.height, msg.seed >>> 0, 0);
+      }
+      const checksum = computeEchoTagChecksum(msg.seed >>> 0, msg.tag || "offscreen-handoff");
+      reply({ type: "offscreen-ack", seq: msg.seq, checksum, ok: Boolean(attachedOffscreenCtx) });
+      return;
+    }
+
+    case "offscreen-render": {
+      if (attachedOffscreenCtx) {
+        drawBenchScene(
+          attachedOffscreenCtx,
+          msg.width || 640,
+          msg.height || 360,
+          msg.seed >>> 0,
+          msg.frameIdx || 0,
+        );
+      }
+      reply({ type: "offscreen-ack", seq: msg.seq, checksum: computeEchoTagChecksum(msg.seed >>> 0, "rw-canvas") });
+      return;
+    }
+
+    case "offscreen-to-bitmap": {
+      const w = msg.width || 640;
+      const h = msg.height || 360;
+      if (!scratchCanvas || scratchCanvas.width !== w || scratchCanvas.height !== h) {
+        scratchCanvas = new OffscreenCanvas(w, h);
+        scratchCanvasCtx = scratchCanvas.getContext("2d");
+      }
+      drawBenchScene(scratchCanvasCtx, w, h, msg.seed >>> 0, msg.frameIdx || 0);
+      const bitmap = scratchCanvas.transferToImageBitmap();
+      reply({ type: "bitmap-frame", seq: msg.seq, bitmap }, [bitmap]);
+      return;
+    }
+
+    case "imagedata-render": {
+      const w = msg.width || 640;
+      const h = msg.height || 360;
+      if (!scratchCanvas || scratchCanvas.width !== w || scratchCanvas.height !== h) {
+        scratchCanvas = new OffscreenCanvas(w, h);
+        scratchCanvasCtx = scratchCanvas.getContext("2d");
+      }
+      drawBenchScene(scratchCanvasCtx, w, h, msg.seed >>> 0, msg.frameIdx || 0);
+      const imageData = scratchCanvasCtx.getImageData(0, 0, w, h);
+      reply({ type: "imagedata-frame", seq: msg.seq, imageData });
+      return;
+    }
+
+    case "parallel-probe": {
+      const tRecv = performance.timeOrigin + performance.now();
+      spinWorkMs(null, msg.workMs || 4);
+      const tDone = performance.timeOrigin + performance.now();
+      reply({
+        type: "parallel-probe-ack",
+        seq: msg.seq,
+        tRecv,
+        tDone,
+        originAgentCluster: typeof globalThis.originAgentCluster === "boolean" ? globalThis.originAgentCluster : null,
+        crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+        checksum: computeEchoTagChecksum(msg.seed >>> 0, "rw-isolation"),
+      });
       return;
     }
 

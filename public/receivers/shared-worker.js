@@ -1,4 +1,4 @@
-import { computePayloadChecksum } from "/shared/proof.js";
+import { computeEchoTagChecksum, computePayloadChecksum } from "/shared/proof.js";
 
 function asUint8Array(val) {
   if (val instanceof Uint8Array) return val;
@@ -22,6 +22,25 @@ self.onconnect = (event) => {
       } else {
         port.postMessage({ type: "pong", seq: msg.seq, checksum });
       }
+      return;
+    }
+
+    if (msg.type === "parallel-probe") {
+      const tRecv = performance.timeOrigin + performance.now();
+      const target = performance.now() + (msg.workMs || 4);
+      let acc = 0;
+      while (performance.now() < target) acc = (acc + 1) | 0;
+      const tDone = performance.timeOrigin + performance.now();
+      port.postMessage({
+        type: "parallel-probe-ack",
+        seq: msg.seq,
+        acc,
+        tRecv,
+        tDone,
+        originAgentCluster: typeof globalThis.originAgentCluster === "boolean" ? globalThis.originAgentCluster : null,
+        crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+        checksum: computeEchoTagChecksum(msg.seed >>> 0, "rw-isolation"),
+      });
     }
   };
   port.start();

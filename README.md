@@ -86,11 +86,13 @@ In the Cloudflare Dashboard under **Workers & Pages → `postmessage-benchmark` 
    npx wrangler secret put REPORTER_TOKEN --name postmessage-benchmark
    npx wrangler secret put IP_HASH_SALT --name postmessage-benchmark
    ```
-   Set `PEER_ORIGIN` (a secondary hostname serving `/receivers/frame.html` and `/receivers/popup.html`), `TURNSTILE_SITE_KEY`, and `TURNSTILE_HOSTNAMES` in `wrangler.jsonc` if desired.
+   `wrangler.jsonc` also configures `PEER_ORIGIN` (`OAC: ?0` same-site Worker), `OAC_PEER_ORIGIN` (`OAC: ?1` same-site Worker), `CROSS_SITE_PEER_ORIGIN` (different `eTLD+1` Pages peer), and optional `TURNSTILE_SITE_KEY` / `TURNSTILE_HOSTNAMES`.
 3. Deploy manually:
    ```bash
    npm run deploy
+   npm run deploy:peers
    ```
+   (`npm run deploy:peers` publishes the companion `postmessage-benchmark-peer`, `postmessage-benchmark-oac`, and `postmessage-bench-etld` Pages peer.)
 
 ## Automated CI Runs (`verified-ci`)
 

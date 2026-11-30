@@ -34,7 +34,9 @@
   "vars": {
     "SERVER_MODE": "public",
     "SUITE_VERSION": "1.0.0",
-    "PEER_ORIGIN": "",
+    "PEER_ORIGIN": "https://postmessage-benchmark-peer.kinlan-test.workers.dev",
+    "OAC_PEER_ORIGIN": "https://postmessage-benchmark-oac.kinlan-test.workers.dev",
+    "CROSS_SITE_PEER_ORIGIN": "https://postmessage-bench-etld.pages.dev",
     "TURNSTILE_SITE_KEY": "",
     "TURNSTILE_HOSTNAMES": ""
   }

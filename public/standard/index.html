@@ -33,7 +33,9 @@
         This copy intentionally omits <code>Cross-Origin-Opener-Policy</code> and
         <code>Cross-Origin-Embedder-Policy</code> so cross-origin <code>window.open()</code> popups retain their
         <code>opener</code> messaging channel, and so you can compare coarsened standard timers against the Isolated runner.
-        <code>SharedArrayBuffer</code> tests require the <a href="/">Isolated runner</a>.
+        You can also toggle parent <code>Origin-Agent-Cluster</code> clustering:
+        <a href="/standard/?oac=0">Site-Keyed (<code>?oac=0</code>)</a> ·
+        <a href="/standard/?oac=1">Origin-Keyed (<code>?oac=1</code>)</a>.
       </p>
     </section>
 
@@ -91,6 +93,7 @@
           <span><strong>Interactive User-Gesture Tests:</strong></span>
           <button id="btn-manual-popup-same" class="btn btn-sm" type="button">Same-Origin Popup</button>
           <button id="btn-manual-popup-cross" class="btn btn-sm" type="button">Cross-Origin Popup (<code>window.open</code>)</button>
+          <button id="btn-manual-popup-etld" class="btn btn-sm" type="button">Cross-Site eTLD+1 Popup</button>
           <button id="btn-manual-audioworklet" class="btn btn-sm" type="button">AudioWorklet Port RTT</button>
         </div>
       </div>

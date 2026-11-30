@@ -20,6 +20,10 @@ export function probeCapabilities() {
 
   return {
     crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+    originAgentCluster:
+      typeof globalThis.originAgentCluster === "boolean"
+        ? globalThis.originAgentCluster
+        : null,
     sharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
     atomicsWaitAsync:
       typeof Atomics !== "undefined" && typeof Atomics.waitAsync === "function",
@@ -32,6 +36,9 @@ export function probeCapabilities() {
     transferableStreams,
     imageBitmap: typeof createImageBitmap === "function",
     offscreenCanvas: typeof OffscreenCanvas !== "undefined",
+    offscreenCanvasControl:
+      typeof HTMLCanvasElement !== "undefined" &&
+      typeof HTMLCanvasElement.prototype.transferControlToOffscreen === "function",
     indexedDB: typeof indexedDB !== "undefined",
     cacheStorage: typeof caches !== "undefined",
     opfs: Boolean(
@@ -139,6 +146,28 @@ export function resolveCrossOriginPeer(configuredPeerOrigin = "") {
     return `${location.protocol}//localhost${port}`;
   }
   return "";
+}
+
+export function resolvePeerOrigins(config = {}) {
+  const port = location.port ? `:${location.port}` : "";
+  const loopbackPeer =
+    location.hostname === "localhost"
+      ? `${location.protocol}//127.0.0.1${port}`
+      : location.hostname === "127.0.0.1"
+        ? `${location.protocol}//localhost${port}`
+        : "";
+
+  const sameSiteOacOff = (config?.peerOrigin || "").trim().replace(/\/+$/, "");
+  const sameSiteOacOn = (config?.oacPeerOrigin || "").trim().replace(/\/+$/, "");
+  const crossSiteEtld =
+    (config?.crossSitePeerOrigin || "").trim().replace(/\/+$/, "") || loopbackPeer;
+
+  return {
+    sameSiteOacOff,
+    sameSiteOacOn,
+    crossSiteEtld,
+    anyCrossOrigin: sameSiteOacOff || sameSiteOacOn || crossSiteEtld,
+  };
 }
 
 export function readAndClearCrashNote() {

@@ -47,4 +47,34 @@ fs.writeFileSync(
   `${JSON.stringify(buildInfo, null, 2)}\n`,
 );
 
-console.log(`Synced ${files.length} shared modules to public/shared/`);
+// Emit minimal cross-site eTLD+1 static receiver bundle for Cloudflare Pages
+const etldDir = path.join(root, "dist", "etld-peer");
+fs.mkdirSync(path.join(etldDir, "receivers"), { recursive: true });
+fs.mkdirSync(path.join(etldDir, "shared"), { recursive: true });
+fs.mkdirSync(path.join(etldDir, "css"), { recursive: true });
+
+for (const relPath of [
+  "receivers/frame.html",
+  "receivers/popup.html",
+  "receivers/frame-responder.js",
+  "shared/proof.classic.js",
+  "css/styles.css",
+]) {
+  fs.copyFileSync(path.join(root, "public", relPath), path.join(etldDir, relPath));
+}
+
+fs.writeFileSync(
+  path.join(etldDir, "_headers"),
+  [
+    "/*",
+    "  Cross-Origin-Resource-Policy: cross-origin",
+    "  Cross-Origin-Embedder-Policy: require-corp",
+    "  Origin-Agent-Cluster: ?1",
+    "  Access-Control-Allow-Origin: *",
+    "  X-Content-Type-Options: nosniff",
+    "  Referrer-Policy: no-referrer",
+    "",
+  ].join("\n"),
+);
+
+console.log(`Synced ${files.length} shared modules to public/shared/ and built dist/etld-peer/`);

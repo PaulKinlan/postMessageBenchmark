@@ -128,7 +128,12 @@ export function buildManualTask(caseId, capabilities, config, manualHandles = {}
     ];
   }
 
-  if ((caseId === "popup.same-origin-port" || caseId === "popup.cross-origin-port") && manualHandles.popup) {
+  if (
+    (caseId === "popup.same-origin-port" ||
+      caseId === "popup.cross-origin-port" ||
+      caseId === "popup.cross-site-etld-port") &&
+    manualHandles.popup
+  ) {
     return [
       {
         caseId: def.caseId,

@@ -103,9 +103,18 @@ describe("Worker API + D1 Persistence + Anti-Spoofing", () => {
 
     const cfg = await SELF.fetch("https://example.com/api/v1/config");
     expect(cfg.status).toBe(200);
-    const cJson = (await cfg.json()) as { suiteVersion: string; isolationModes: string[] };
+    const cJson = (await cfg.json()) as {
+      suiteVersion: string;
+      isolationModes: string[];
+      peerOrigin: string;
+      oacPeerOrigin: string;
+      crossSitePeerOrigin: string;
+    };
     expect(cJson.suiteVersion).toBe("1.0.0");
     expect(cJson.isolationModes).toEqual(["isolated", "standard"]);
+    expect(cJson.peerOrigin).toBe("https://postmessage-benchmark-peer.kinlan-test.workers.dev");
+    expect(cJson.oacPeerOrigin).toBe("https://postmessage-benchmark-oac.kinlan-test.workers.dev");
+    expect(cJson.crossSitePeerOrigin).toBe("https://postmessage-bench-etld.pages.dev");
   });
 
   it("stores a valid signed session run and rejects replay of the same session", async () => {

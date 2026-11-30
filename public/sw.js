@@ -33,6 +33,25 @@ function handlePortMessage(msg, reply) {
     return;
   }
 
+  if (msg.type === "parallel-probe") {
+    const tRecv = performance.timeOrigin + performance.now();
+    const target = performance.now() + (msg.workMs || 4);
+    let acc = 0;
+    while (performance.now() < target) acc = (acc + 1) | 0;
+    const tDone = performance.timeOrigin + performance.now();
+    reply({
+      type: "parallel-probe-ack",
+      seq: msg.seq,
+      acc,
+      tRecv,
+      tDone,
+      originAgentCluster: typeof globalThis.originAgentCluster === "boolean" ? globalThis.originAgentCluster : null,
+      crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+      checksum: globalThis.PostBenchProof.computeEchoTagChecksum(msg.seed >>> 0, "rw-isolation"),
+    });
+    return;
+  }
+
   if (msg.type === "cache-read") {
     caches
       .open("postbench-cache-v1")

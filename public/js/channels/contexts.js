@@ -1,5 +1,5 @@
 import { computePayloadChecksum, fillDeterministicBytes } from "/shared/proof.js";
-import { resolveCrossOriginPeer } from "/js/env.js";
+import { resolveCrossOriginPeer, resolvePeerOrigins } from "/js/env.js";
 import { buildStatusMetric, runSampleLoop, waitForMessage } from "/js/runner.js";
 
 function openIframeContext(src, { sandbox = "", expectedSourceCheck = true } = {}) {
@@ -20,6 +20,11 @@ function openIframeContext(src, { sandbox = "", expectedSourceCheck = true } = {
         if (!expectedSourceCheck || ev.source === iframe.contentWindow) {
           clearTimeout(timer);
           window.removeEventListener("message", onMsg);
+          iframe.__readyInfo = {
+            origin: ev.data.origin || null,
+            originAgentCluster: ev.data.originAgentCluster ?? null,
+            crossOriginIsolated: ev.data.crossOriginIsolated ?? null,
+          };
           resolve(iframe);
         }
       }
@@ -540,6 +545,214 @@ export async function runContextCase({
           ctx.dc1.close();
           ctx.pc1.close();
           ctx.pc2.close();
+        },
+      });
+    }
+
+    case "iframe.samesite-oac-off":
+    case "iframe.samesite-oac-on": {
+      const peers = resolvePeerOrigins(config);
+      const isOacOn = caseId === "iframe.samesite-oac-on";
+      const targetOrigin = isOacOn ? peers.sameSiteOacOn : peers.sameSiteOacOff;
+      if (!targetOrigin) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "skipped",
+          `No ${isOacOn ? "OAC_PEER_ORIGIN" : "PEER_ORIGIN"} configured for same-site Origin-Agent-Cluster test.`,
+        );
+      }
+      const modeQuery = capabilities.crossOriginIsolated ? "" : "?mode=standard";
+      const frameUrl = `${targetOrigin}/receivers/frame.html${modeQuery}`;
+      try {
+        return await runSampleLoop({
+          caseId,
+          payloadBytes,
+          warmup,
+          iterations,
+          workSeed,
+          signal,
+          setup: async () => {
+            const iframe = await openIframeContext(frameUrl);
+            const mc = new MessageChannel();
+            const ready = waitForMessage(mc.port1, (d) => d && d.type === "port-attached", 5000);
+            iframe.contentWindow.postMessage({ type: "attach-port" }, targetOrigin, [mc.port2]);
+            await ready;
+            return {
+              iframe,
+              rpc: createPortRpc(mc.port1),
+              buf: new Uint8Array(payloadBytes),
+              meta: {
+                peerOrigin: targetOrigin,
+                requestedOac: isOacOn ? "?1" : "?0",
+                receiverOriginAgentCluster: iframe.__readyInfo?.originAgentCluster ?? null,
+                receiverCrossOriginIsolated: iframe.__readyInfo?.crossOriginIsolated ?? null,
+              },
+            };
+          },
+          step: async (ctx, _i, seed) => {
+            fillDeterministicBytes(ctx.buf, seed);
+            const t0 = performance.now();
+            const { promise, sendBlockMs } = ctx.rpc.send({
+              type: "ping",
+              seed,
+              buf: ctx.buf,
+              transferBack: false,
+            });
+            const res = await promise;
+            const t1 = performance.now();
+            return { rttMs: t1 - t0, sendBlockMs, checksum: res.checksum };
+          },
+          teardown: (ctx) => {
+            ctx.rpc.close();
+            ctx.iframe.remove();
+          },
+        });
+      } catch (err) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "skipped",
+          `Same-site OAC peer unreachable (${targetOrigin}): ${err.message}`,
+        );
+      }
+    }
+
+    case "iframe.cross-site-etld-postmessage":
+    case "iframe.cross-site-etld-port": {
+      const peers = resolvePeerOrigins(config);
+      const targetOrigin = peers.crossSiteEtld;
+      if (!targetOrigin) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "skipped",
+          "No CROSS_SITE_PEER_ORIGIN configured for different-eTLD+1 test.",
+        );
+      }
+      const modeQuery = capabilities.crossOriginIsolated ? "" : "?mode=standard";
+      const frameUrl = `${targetOrigin}/receivers/frame.html${modeQuery}`;
+      const usePort = caseId === "iframe.cross-site-etld-port";
+      try {
+        return await runSampleLoop({
+          caseId,
+          payloadBytes,
+          warmup,
+          iterations,
+          workSeed,
+          signal,
+          setup: async () => {
+            const iframe = await openIframeContext(frameUrl);
+            if (usePort) {
+              const mc = new MessageChannel();
+              const ready = waitForMessage(mc.port1, (d) => d && d.type === "port-attached", 5000);
+              iframe.contentWindow.postMessage({ type: "attach-port" }, targetOrigin, [mc.port2]);
+              await ready;
+              return {
+                iframe,
+                rpc: createPortRpc(mc.port1),
+                buf: new Uint8Array(payloadBytes),
+                meta: {
+                  peerOrigin: targetOrigin,
+                  receiverOriginAgentCluster: iframe.__readyInfo?.originAgentCluster ?? null,
+                  receiverCrossOriginIsolated: iframe.__readyInfo?.crossOriginIsolated ?? null,
+                },
+              };
+            }
+            return {
+              iframe,
+              rpc: createWindowRpc(iframe.contentWindow, targetOrigin),
+              buf: new Uint8Array(payloadBytes),
+              meta: {
+                peerOrigin: targetOrigin,
+                receiverOriginAgentCluster: iframe.__readyInfo?.originAgentCluster ?? null,
+                receiverCrossOriginIsolated: iframe.__readyInfo?.crossOriginIsolated ?? null,
+              },
+            };
+          },
+          step: async (ctx, _i, seed) => {
+            fillDeterministicBytes(ctx.buf, seed);
+            const t0 = performance.now();
+            const { promise, sendBlockMs } = ctx.rpc.send({
+              type: "ping",
+              seed,
+              buf: ctx.buf,
+              transferBack: false,
+            });
+            const res = await promise;
+            const t1 = performance.now();
+            return { rttMs: t1 - t0, sendBlockMs, checksum: res.checksum };
+          },
+          teardown: (ctx) => {
+            ctx.rpc.close();
+            ctx.iframe.remove();
+          },
+        });
+      } catch (err) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "skipped",
+          `Cross-site eTLD+1 peer unreachable (${targetOrigin}): ${err.message}`,
+        );
+      }
+    }
+
+    case "popup.cross-site-etld-port": {
+      const peers = resolvePeerOrigins(config);
+      if (capabilities.crossOriginIsolated) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "skipped",
+          "Cross-site window.open() requires Standard (/standard/) mode because COOP: same-origin severs cross-origin openers.",
+        );
+      }
+      if (!peers.crossSiteEtld) {
+        return buildStatusMetric(caseId, payloadBytes, "skipped", "No CROSS_SITE_PEER_ORIGIN configured.");
+      }
+      const targetOrigin = peers.crossSiteEtld;
+      const popupUrl = `${targetOrigin}/receivers/popup.html?mode=standard`;
+      return runSampleLoop({
+        caseId,
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        setup: async () => {
+          const popup = await openPopupContext(popupUrl);
+          const mc = new MessageChannel();
+          const ready = waitForMessage(mc.port1, (d) => d && d.type === "port-attached", 5000);
+          popup.postMessage({ type: "attach-port" }, targetOrigin, [mc.port2]);
+          await ready;
+          return {
+            popup,
+            rpc: createPortRpc(mc.port1),
+            buf: new Uint8Array(payloadBytes),
+            meta: { targetOrigin },
+          };
+        },
+        step: async (ctx, _i, seed) => {
+          fillDeterministicBytes(ctx.buf, seed);
+          const t0 = performance.now();
+          const { promise, sendBlockMs } = ctx.rpc.send({
+            type: "ping",
+            seed,
+            buf: ctx.buf,
+            transferBack: false,
+          });
+          const res = await promise;
+          const t1 = performance.now();
+          return { rttMs: t1 - t0, sendBlockMs, checksum: res.checksum };
+        },
+        teardown: (ctx) => {
+          ctx.rpc.close();
+          try {
+            ctx.popup.close();
+          } catch {
+            // ignore
+          }
         },
       });
     }

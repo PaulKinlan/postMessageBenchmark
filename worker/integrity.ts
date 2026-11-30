@@ -8,11 +8,19 @@ export type TrustTier = "verified-ci" | "attested-browser" | "flagged" | "local-
 export interface AppEnv
   extends Omit<
     Env,
-    "SERVER_MODE" | "SUITE_VERSION" | "PEER_ORIGIN" | "TURNSTILE_SITE_KEY" | "TURNSTILE_HOSTNAMES"
+    | "SERVER_MODE"
+    | "SUITE_VERSION"
+    | "PEER_ORIGIN"
+    | "OAC_PEER_ORIGIN"
+    | "CROSS_SITE_PEER_ORIGIN"
+    | "TURNSTILE_SITE_KEY"
+    | "TURNSTILE_HOSTNAMES"
   > {
   SERVER_MODE?: string;
   SUITE_VERSION?: string;
   PEER_ORIGIN?: string;
+  OAC_PEER_ORIGIN?: string;
+  CROSS_SITE_PEER_ORIGIN?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_HOSTNAMES?: string;
   SESSION_SIGNING_KEY?: string;

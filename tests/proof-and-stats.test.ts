@@ -85,6 +85,22 @@ describe("shared/proof deterministic verification", () => {
       "batched",
     );
     expect(rwClient).toBe(rwServer);
+
+    // Proof verification for new breakeven, offscreencanvas, and isolation probe variants
+    for (const [caseId, proofMode, variant, bytes] of [
+      ["realworld.offload-breakeven", "echo:rw-breakeven", "worker-clone-rt", 1048576],
+      ["realworld.offscreencanvas-models", "echo:rw-canvas", "offscreencanvas-direct", 921600],
+      ["realworld.process-isolation-probe", "echo:rw-isolation", "cross-site-etld", 64],
+      ["worker.offscreencanvas-handoff", "echo:offscreen-handoff", "default", 64],
+    ] as const) {
+      const tag = proofMode.slice("echo:".length);
+      const list = Array.from({ length: 4 }, (_, i) =>
+        computeEchoTagChecksum(derivePayloadSeed(workSeed, caseId, i, variant), tag),
+      );
+      expect(computeCaseProof(workSeed, caseId, bytes, 4, list, variant)).toBe(
+        expectedDeterministicCaseProof(workSeed, caseId, bytes, 4, proofMode, variant),
+      );
+    }
   });
 });
 

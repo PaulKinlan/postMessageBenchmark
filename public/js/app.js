@@ -6,6 +6,7 @@ import {
   probeCapabilities,
   readAndClearCrashNote,
   resolveCrossOriginPeer,
+  resolvePeerOrigins,
 } from "/js/env.js";
 import {
   esc,
@@ -54,22 +55,33 @@ function randomHexClient(byteLen = 16) {
 
 function renderEnvStrip() {
   state.isolationMode = state.capabilities.crossOriginIsolated ? "isolated" : "standard";
-  const peer = resolveCrossOriginPeer(state.config.peerOrigin);
+  const peers = resolvePeerOrigins(state.config);
+  const peer = peers.sameSiteOacOff || peers.crossSiteEtld;
 
   $("env-browser").textContent = `${state.browserInfo.browserFamily} ${state.browserInfo.browserVersion} · ${state.browserInfo.osFamily}`;
   $("env-cores").textContent = state.browserInfo.hardwareConcurrency
     ? `${state.browserInfo.hardwareConcurrency} logical cores`
     : "Unknown";
+  const oacState = state.capabilities.originAgentCluster;
+  const oacLabel =
+    oacState === true ? "OAC: true" : oacState === false ? "OAC: false" : "OAC: n/a";
   $("env-isolation").innerHTML = state.capabilities.crossOriginIsolated
-    ? `<span class="badge badge-ok">Isolated (COOP+COEP)</span>`
-    : `<span class="badge badge-warn">Standard (non-isolated)</span>`;
+    ? `<span class="badge badge-ok">Isolated (COOP+COEP)</span> <span class="badge badge-muted">${esc(oacLabel)}</span>`
+    : `<span class="badge badge-warn">Standard (non-isolated)</span> <span class="badge badge-muted">${esc(oacLabel)}</span>`;
   $("env-timer").textContent =
     state.timerResolutionUs !== null ? `~${state.timerResolutionUs} µs` : "Unavailable";
-  $("env-peer").textContent = peer || "Not configured";
+
+  const peerParts = [];
+  if (peers.sameSiteOacOff) peerParts.push(`OAC?0: ${peers.sameSiteOacOff.replace(/^https?:\/\//, "")}`);
+  if (peers.sameSiteOacOn) peerParts.push(`OAC?1: ${peers.sameSiteOacOn.replace(/^https?:\/\//, "")}`);
+  if (peers.crossSiteEtld) peerParts.push(`eTLD+1: ${peers.crossSiteEtld.replace(/^https?:\/\//, "")}`);
+  $("env-peer").textContent = peerParts.length ? peerParts.join(" · ") : "Not configured";
 
   const capList = Object.entries(state.capabilities)
     .map(([name, ok]) => {
-      return `<div class="cap-item"><span>${esc(name)}</span><span class="badge ${ok ? "badge-ok" : "badge-muted"}">${ok ? "Yes" : "No"}</span></div>`;
+      const label = ok === null ? "n/a" : ok ? "Yes" : "No";
+      const cls = ok === true ? "badge-ok" : "badge-muted";
+      return `<div class="cap-item"><span>${esc(name)}</span><span class="badge ${cls}">${label}</span></div>`;
     })
     .join("");
   $("capability-grid").innerHTML = capList;
@@ -84,6 +96,16 @@ function renderEnvStrip() {
       crossPopupBtn.title = "Requires PEER_ORIGIN or localhost↔127.0.0.1";
     } else {
       crossPopupBtn.disabled = false;
+    }
+  }
+
+  const etldPopupBtn = $("btn-manual-popup-etld");
+  if (etldPopupBtn) {
+    if (state.capabilities.crossOriginIsolated || !peers.crossSiteEtld) {
+      etldPopupBtn.disabled = true;
+      etldPopupBtn.title = "Switch to Standard (/standard/) mode with CROSS_SITE_PEER_ORIGIN configured";
+    } else {
+      etldPopupBtn.disabled = false;
     }
   }
 }
@@ -485,6 +507,29 @@ async function init() {
     const tasks = buildManualTask("popup.cross-origin-port", state.capabilities, state.config, {
       popup,
       targetOrigin: peer,
+    });
+    void runTasks(tasks, "manual");
+  });
+
+  $("btn-manual-popup-etld")?.addEventListener("click", () => {
+    if (state.running) return;
+    const peers = resolvePeerOrigins(state.config);
+    if (!peers.crossSiteEtld || state.capabilities.crossOriginIsolated) {
+      $("progress-text").textContent = "Cross-site eTLD+1 popup requires /standard/ mode and CROSS_SITE_PEER_ORIGIN.";
+      return;
+    }
+    const popup = window.open(
+      `${peers.crossSiteEtld}/receivers/popup.html?mode=standard`,
+      "postbench_popup_etld",
+      "popup,width=420,height=260",
+    );
+    if (!popup) {
+      $("progress-text").textContent = "Cross-site popup was blocked by the browser popup blocker.";
+      return;
+    }
+    const tasks = buildManualTask("popup.cross-site-etld-port", state.capabilities, state.config, {
+      popup,
+      targetOrigin: peers.crossSiteEtld,
     });
     void runTasks(tasks, "manual");
   });

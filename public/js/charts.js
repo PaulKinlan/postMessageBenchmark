@@ -88,8 +88,10 @@ export function renderHypothesisStrip(container, metrics) {
 
 const SERIES_SPEC = [
   { caseId: "baseline.structured-clone", variant: "default", label: "In-Thread structuredClone()", color: "#6b7280", dash: "4,3" },
-  { caseId: "worker.postmessage-clone", variant: "default", label: "Worker Clone", color: "#b45309", dash: "" },
-  { caseId: "worker.postmessage-transfer", variant: "default", label: "Worker Transfer", color: "#0f766e", dash: "" },
+  { caseId: "worker.postmessage-clone", variant: "default", label: "Worker Clone (1-way + ack)", color: "#b45309", dash: "" },
+  { caseId: "worker.roundtrip-clone-both-ways", variant: "default", label: "Worker Clone Both Ways", color: "#d97706", dash: "5,2" },
+  { caseId: "worker.postmessage-transfer", variant: "default", label: "Worker Transfer Ping-Pong", color: "#0f766e", dash: "" },
+  { caseId: "worker.sab-inplace-roundtrip", variant: "default", label: "SAB In-Place Round-Trip", color: "#047857", dash: "3,2" },
   { caseId: "worker.sab-ringbuffer", variant: "default", label: "SAB RingBuffer", color: "#1e4b7a", dash: "" },
   { caseId: "sw.fetch-echo", variant: "default", label: "ServiceWorker fetch()", color: "#9f1239", dash: "" },
   { caseId: "broadcast.channel-1to1", variant: "default", label: "BroadcastChannel", color: "#7c2d12", dash: "6,3" },
@@ -275,6 +277,9 @@ export function renderRealworldScorecards(container, metrics) {
     "realworld.sw-api-proxy-vs-worker": "Local API Gateway: Worker vs SW Port vs SW fetch()",
     "realworld.fanout-4-consumers": "4-Worker Pub/Sub Fan-out",
     "realworld.main-thread-jank-impact": "8 MiB Main-Thread Jank & Send-Block",
+    "realworld.offload-breakeven": "Round-Trip Offload Break-Even (1 MiB + 1.5 ms Work)",
+    "realworld.offscreencanvas-models": "640×360 Render Architecture (Main vs ImageData vs Bitmap vs OffscreenCanvas)",
+    "realworld.process-isolation-probe": "Empirical Process Isolation & Origin-Agent-Cluster Probe",
   };
 
   const cardsHtml = [...byCase.entries()]
@@ -287,12 +292,33 @@ export function renderRealworldScorecards(container, metrics) {
       const rows = sorted
         .map((v, idx) => {
           const pct = Math.max(3, Math.round((v.p50Ms / slowest) * 100));
-          const fillColor = idx === 0 ? "var(--teal)" : idx === sorted.length - 1 ? "var(--amber)" : "var(--accent)";
+          const isParallel = v.meta?.parallelWithMainThread === true;
+          const isSharedLoop = v.meta?.parallelWithMainThread === false;
+          const fillColor =
+            isParallel
+              ? "var(--teal)"
+              : isSharedLoop
+                ? "var(--amber)"
+                : idx === 0
+                  ? "var(--teal)"
+                  : idx === sorted.length - 1
+                    ? "var(--amber)"
+                    : "var(--accent)";
           const extra = [];
           if (v.meta?.perRpcUs !== undefined) extra.push(`${v.meta.perRpcUs} µs/op`);
           if (v.meta?.achievableFps !== undefined) extra.push(`${v.meta.achievableFps} fps`);
-          if (v.sendBlockP50Ms !== null && v.sendBlockP50Ms !== undefined) extra.push(`send block: ${fmtMs(v.sendBlockP50Ms)}`);
+          if (v.meta?.ipcOverheadMs !== undefined) extra.push(`IPC: ${v.meta.ipcOverheadMs} ms`);
+          if (v.meta?.mainThreadBlockedMs !== undefined) extra.push(`UI block: ${v.meta.mainThreadBlockedMs} ms`);
+          if (v.sendBlockP50Ms !== null && v.sendBlockP50Ms !== undefined && v.meta?.mainThreadBlockedMs === undefined) {
+            extra.push(`send block: ${fmtMs(v.sendBlockP50Ms)}`);
+          }
           if (v.meta?.droppedFrames !== undefined) extra.push(`${v.meta.droppedFrames} dropped rAF`);
+          if (v.meta?.parallelWithMainThread !== undefined) {
+            extra.push(v.meta.parallelWithMainThread ? "Parallel (Out-of-Process)" : "Serialized (Shared Main Loop)");
+          }
+          if (v.meta?.receiverOriginAgentCluster !== undefined && v.meta?.receiverOriginAgentCluster !== null) {
+            extra.push(`OAC: ${v.meta.receiverOriginAgentCluster}`);
+          }
           return `
             <div class="rw-bar-row">
               <div class="rw-bar-label">

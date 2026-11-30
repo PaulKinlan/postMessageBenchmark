@@ -44,6 +44,28 @@
       } else {
         sendReply({ type: "pong", seq: msg.seq, checksum });
       }
+      return;
+    }
+
+    if (msg.type === "parallel-probe") {
+      const tRecv = performance.timeOrigin + performance.now();
+      const target = performance.now() + (msg.workMs || 4);
+      let acc = 0;
+      while (performance.now() < target) {
+        acc = (acc + 1) | 0;
+      }
+      const tDone = performance.timeOrigin + performance.now();
+      sendReply({
+        type: "parallel-probe-ack",
+        seq: msg.seq,
+        acc,
+        tRecv,
+        tDone,
+        origin: location.origin,
+        originAgentCluster: typeof window.originAgentCluster === "boolean" ? window.originAgentCluster : null,
+        crossOriginIsolated: Boolean(window.crossOriginIsolated),
+        checksum: proof.computeEchoTagChecksum(msg.seed >>> 0, "rw-isolation"),
+      });
     }
   }
 
@@ -79,6 +101,14 @@
 
   const host = window.opener || window.parent;
   if (host && host !== window) {
-    host.postMessage({ type: "bench-frame-ready" }, "*");
+    host.postMessage(
+      {
+        type: "bench-frame-ready",
+        origin: location.origin,
+        originAgentCluster: typeof window.originAgentCluster === "boolean" ? window.originAgentCluster : null,
+        crossOriginIsolated: Boolean(window.crossOriginIsolated),
+      },
+      "*",
+    );
   }
 })();

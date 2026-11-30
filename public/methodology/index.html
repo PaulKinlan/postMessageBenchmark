@@ -141,6 +141,41 @@
         </ul>
       </li>
     </ol>
+    <h2>5. Round-Trip Offload Latency &amp; Optimal Architecture Models</h2>
+    <p>
+      Sending a payload to a worker, processing it, and sending the result back is only faster than running inline on
+      the main thread when <strong>work duration exceeds total IPC overhead</strong>—or when the goal is protecting main-thread
+      frame responsiveness rather than raw wall-clock latency. PostBench directly decomposes five architecture models in
+      <code>realworld.offload-breakeven</code> and <code>realworld.offscreencanvas-models</code>:
+    </p>
+    <ul>
+      <li><strong>Main-Thread Inline:</strong> Zero IPC overhead, but blocks UI layout, input, and animations for 100% of compute time.</li>
+      <li><strong>Bidirectional Structured Clone (<code>worker.roundtrip-clone-both-ways</code>):</strong> Pays copy cost twice (outbound + return); slowest for large buffers and triggers GC churn.</li>
+      <li><strong>Transferable Ping-Pong (<code>worker.postmessage-transfer</code>):</strong> O(1) descriptor handoff both ways (~0.1 ms regardless of megabytes), though sender loses access while worker holds ownership.</li>
+      <li><strong>Worker-Resident State (<code>worker.state-resident-rpc</code>):</strong> Best overall model when state lives inside the worker—only tiny ~64 B commands and summaries cross the boundary.</li>
+      <li><strong><code>SharedArrayBuffer</code> In-Place (<code>worker.sab-inplace-roundtrip</code>):</strong> Zero-copy concurrent access without losing ownership, requiring Cross-Origin Isolation (<code>COOP+COEP</code>) and careful <code>Atomics</code> synchronization.</li>
+      <li><strong><code>OffscreenCanvas</code> Direct Render (<code>worker.offscreencanvas-handoff</code> / <code>realworld.offscreencanvas-models</code>):</strong> Transfers canvas control once; the worker draws frames straight to the compositor without copying <code>ImageData</code> or transferring <code>ImageBitmap</code> back through JS.</li>
+    </ul>
+
+    <h2>6. <code>Origin-Agent-Cluster</code> &amp; Process-Separation Boundaries</h2>
+    <p>
+      Because <code>workers.dev</code> is on the Public Suffix List, subdomains under a single account subdomain
+      (such as <code>postmessage-benchmark.kinlan-test.workers.dev</code> and
+      <code>postmessage-benchmark-peer.kinlan-test.workers.dev</code>) share the same registrable site
+      (<code>eTLD+1 = kinlan-test.workers.dev</code>). Browsers historically grouped same-site origins into a single
+      <strong>site-keyed agent cluster</strong> (and shared renderer process) so legacy synchronous <code>document.domain</code>
+      could work.
+    </p>
+    <p>
+      Sending <code>Origin-Agent-Cluster: ?1</code> requests an <strong>origin-keyed agent cluster</strong>, disabling
+      <code>document.domain</code> relaxation and allowing Chromium (Chrome 88+) and Firefox (138+) to place same-site
+      cross-origin frames into separate processes. Conversely, hosting a peer on a completely distinct
+      <code>eTLD+1</code> (such as <code>pages.dev</code> vs <code>workers.dev</code>) triggers full cross-site
+      <strong>Site Isolation</strong>. PostBench tests all of these boundaries—plus <code>sandbox="allow-scripts"</code>
+      opaque origins, <code>Worker</code>, <code>SharedWorker</code>, and <code>ServiceWorker</code>—both by inspecting
+      <code>window.originAgentCluster</code> and empirically spinning the main thread for 25 ms in
+      <code>realworld.process-isolation-probe</code> to verify whether the peer responds concurrently on another OS thread.
+    </p>
   </main>
 
   <footer class="site-footer">

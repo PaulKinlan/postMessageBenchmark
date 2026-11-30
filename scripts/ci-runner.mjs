@@ -123,11 +123,16 @@ async function run() {
     const browserInfo = detectClientBrowser();
     const timerResolutionUs = measureTimerResolutionUs();
     const config = await (await fetch('/api/v1/config')).json();
-    const sess = await (await fetch('/api/v1/sessions', {
+    const sessResp = await fetch('/api/v1/sessions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ isolationMode: capabilities.crossOriginIsolated ? 'isolated' : 'standard', suiteVersion: config.suiteVersion }),
-    })).json();
+    });
+    const sessText = await sessResp.text();
+    if (!sessResp.ok) {
+      throw new Error('Session creation failed (' + sessResp.status + '): ' + sessText);
+    }
+    const sess = JSON.parse(sessText);
 
     const tasks = buildBenchmarkTasks({
       presetId: ${JSON.stringify(preset)},

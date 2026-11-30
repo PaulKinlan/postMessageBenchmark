@@ -211,6 +211,58 @@ export async function runSabCase({ caseId, payloadBytes, warmup, iterations, wor
       }
     }
 
+    case "worker.sab-inplace-roundtrip": {
+      if (!capabilities.atomicsWaitAsync) {
+        return buildStatusMetric(
+          caseId,
+          payloadBytes,
+          "unsupported",
+          "Atomics.waitAsync unavailable on main thread for SAB round-trip timing",
+        );
+      }
+      return runSampleLoop({
+        caseId,
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        setup: async () => {
+          const worker = new Worker("/receivers/worker-echo.js", { type: "module" });
+          const controlSab = new SharedArrayBuffer(32);
+          const dataSab = new SharedArrayBuffer(Math.max(64, payloadBytes));
+          const control = new Int32Array(controlSab);
+          const data = new Uint8Array(dataSab);
+          const ready = waitForMessage(worker, (d) => d && d.type === "sab-ready", 5000);
+          worker.postMessage({ type: "sab-work-attach", controlSab, dataSab });
+          await ready;
+          return { worker, control, data, seq: 0, meta: { inPlaceZeroCopy: true } };
+        },
+        step: async (ctx, _i, seed) => {
+          fillDeterministicBytes(ctx.data.subarray(0, payloadBytes), seed);
+          const seq = ++ctx.seq;
+          const prevAck = Atomics.load(ctx.control, 1);
+          const waiter = Atomics.waitAsync(ctx.control, 1, prevAck);
+          const t0 = performance.now();
+          Atomics.store(ctx.control, 2, payloadBytes | 0);
+          Atomics.store(ctx.control, 3, seed | 0);
+          Atomics.store(ctx.control, 5, 0); // pure IPC round-trip (0 us extra work)
+          Atomics.store(ctx.control, 0, seq);
+          Atomics.notify(ctx.control, 0, 1);
+          const tSend = performance.now();
+          if (waiter.async) await waiter.value;
+          const t1 = performance.now();
+          const checksum = (Atomics.load(ctx.control, 4) >>> 0).toString(16).padStart(8, "0");
+          return { rttMs: t1 - t0, sendBlockMs: tSend - t0, checksum };
+        },
+        teardown: (ctx) => {
+          Atomics.store(ctx.control, 0, -1);
+          Atomics.notify(ctx.control, 0, 1);
+          ctx.worker.terminate();
+        },
+      });
+    }
+
     default:
       return buildStatusMetric(caseId, payloadBytes, "unsupported", `Unhandled SAB case: ${caseId}`);
   }

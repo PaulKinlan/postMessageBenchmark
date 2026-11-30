@@ -7,11 +7,37 @@ import {
 } from "/shared/proof.js";
 import { computeThroughputMiBs, summarizeSamples } from "/shared/stats.js";
 import { buildImageDataFrame, buildStateTree3000, createBenchImageBitmap } from "/js/payloads.js";
+import { resolvePeerOrigins } from "/js/env.js";
 import { ensureActiveServiceWorker, ensureControlledServiceWorker } from "/js/channels/sw-storage.js";
 import { buildStatusMetric, runSampleLoop, waitForMessage } from "/js/runner.js";
 
 function round2(n) {
   return Math.round(n * 100) / 100;
+}
+
+function spinWorkLocal(u8, workMs) {
+  let acc = 0;
+  if (u8 && u8.byteLength > 0) {
+    for (let i = 0; i < u8.byteLength; i += 256) {
+      acc = (acc + u8[i]) | 0;
+    }
+  }
+  const target = performance.now() + workMs;
+  while (performance.now() < target) {
+    acc = (acc * 1664525 + 1013904223) | 0;
+  }
+  return acc >>> 0;
+}
+
+function drawCanvasSceneLocal(ctx, width, height, seed, frameIdx) {
+  ctx.fillStyle = `rgb(${(seed + frameIdx * 7) & 63}, ${(seed >>> 8) & 63}, 40)`;
+  ctx.fillRect(0, 0, width, height);
+  for (let i = 0; i < 16; i++) {
+    const x = ((seed + i * 37 + frameIdx * 19) % Math.max(1, width - 80));
+    const y = ((seed + i * 53 + frameIdx * 13) % Math.max(1, height - 60));
+    ctx.fillStyle = `rgb(${(seed + i * 29) & 255}, ${(seed + i * 71) & 255}, 210)`;
+    ctx.fillRect(x, y, 64, 42);
+  }
 }
 
 function createWorkerSession() {
@@ -48,7 +74,7 @@ function createWorkerSession() {
   };
 }
 
-export async function runRealworldCase({ caseId, payloadBytes, warmup, iterations, workSeed, capabilities, signal }) {
+export async function runRealworldCase({ caseId, payloadBytes, warmup, iterations, workSeed, capabilities, config, signal }) {
   switch (caseId) {
     case "realworld.rpc-chatty-vs-batched": {
       if (!capabilities.worker) {
@@ -1018,6 +1044,619 @@ export async function runRealworldCase({ caseId, payloadBytes, warmup, iteration
         res.push(await runJankVariant("sab", "sab"));
       }
       return res;
+    }
+
+    case "realworld.offload-breakeven": {
+      const workMs = 1.5;
+      const results = [];
+
+      // 1. Main-Thread Inline Baseline
+      const mainMetric = await runSampleLoop({
+        caseId,
+        variant: "main-inline",
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        setup: () => ({ buf: new Uint8Array(payloadBytes) }),
+        step: async (ctx, _i, seed) => {
+          fillDeterministicBytes(ctx.buf, seed);
+          const t0 = performance.now();
+          spinWorkLocal(ctx.buf, workMs);
+          const t1 = performance.now();
+          const dt = t1 - t0;
+          return {
+            rttMs: dt,
+            sendBlockMs: dt,
+            checksum: computeEchoTagChecksum(seed, "rw-breakeven"),
+          };
+        },
+        metaExtra: { strategy: "Main-Thread Inline (0 IPC, blocks UI)" },
+      });
+      results.push(mainMetric);
+
+      if (capabilities.worker) {
+        // 2. Bidirectional Clone Both Ways (send -> compute -> clone back)
+        results.push(
+          await runSampleLoop({
+            caseId,
+            variant: "worker-clone-rt",
+            payloadBytes,
+            warmup,
+            iterations,
+            workSeed,
+            signal,
+            setup: () => ({ client: createWorkerSession(), buf: new Uint8Array(payloadBytes) }),
+            step: async (ctx, _i, seed) => {
+              fillDeterministicBytes(ctx.buf, seed);
+              const t0 = performance.now();
+              const { promise, sendBlockMs } = ctx.client.call({
+                type: "ping-clone-rt",
+                seed,
+                buf: ctx.buf,
+                workMs,
+                tag: "rw-breakeven",
+              });
+              const res = await promise;
+              const t1 = performance.now();
+              return { rttMs: t1 - t0, sendBlockMs, checksum: res.checksum };
+            },
+            teardown: (ctx) => ctx.client.close(),
+            metaExtra: { strategy: "Worker Clone Both Ways" },
+          }),
+        );
+
+        // 3. Transferable ArrayBuffer Ping-Pong
+        results.push(
+          await runSampleLoop({
+            caseId,
+            variant: "worker-transfer-rt",
+            payloadBytes,
+            warmup,
+            iterations,
+            workSeed,
+            signal,
+            setup: () => ({ client: createWorkerSession(), buf: new Uint8Array(payloadBytes) }),
+            step: async (ctx, _i, seed) => {
+              fillDeterministicBytes(ctx.buf, seed);
+              const ab = ctx.buf.buffer;
+              const t0 = performance.now();
+              const { promise, sendBlockMs } = ctx.client.call(
+                {
+                  type: "ping-transfer-work",
+                  seed,
+                  buf: ab,
+                  workMs,
+                  tag: "rw-breakeven",
+                },
+                [ab],
+              );
+              const detached = ab.byteLength === 0;
+              const res = await promise;
+              const t1 = performance.now();
+              ctx.buf = new Uint8Array(res.buf);
+              return { rttMs: t1 - t0, sendBlockMs, detached, checksum: res.checksum };
+            },
+            teardown: (ctx) => ctx.client.close(),
+            metaExtra: { strategy: "Worker Transfer Ping-Pong" },
+          }),
+        );
+
+        // 4. Worker-Resident State (Tiny Control Message)
+        results.push(
+          await runSampleLoop({
+            caseId,
+            variant: "worker-resident",
+            payloadBytes,
+            warmup,
+            iterations,
+            workSeed,
+            signal,
+            setup: async () => {
+              const client = createWorkerSession();
+              await client.call({ type: "resident-init", size: payloadBytes, seed: 7 }).promise;
+              return { client };
+            },
+            step: async (ctx, _i, seed) => {
+              const t0 = performance.now();
+              const { promise, sendBlockMs } = ctx.client.call({
+                type: "resident-op",
+                seed,
+                workMs,
+                tag: "rw-breakeven",
+              });
+              const res = await promise;
+              const t1 = performance.now();
+              return { rttMs: t1 - t0, sendBlockMs, checksum: res.checksum };
+            },
+            teardown: (ctx) => ctx.client.close(),
+            metaExtra: { strategy: "Worker-Resident State (64 B RPC)" },
+          }),
+        );
+
+        // 5. SharedArrayBuffer In-Place
+        if (capabilities.crossOriginIsolated && capabilities.sharedArrayBuffer && capabilities.atomicsWaitAsync) {
+          results.push(
+            await runSampleLoop({
+              caseId,
+              variant: "worker-sab-inplace",
+              payloadBytes,
+              warmup,
+              iterations,
+              workSeed,
+              signal,
+              setup: async () => {
+                const worker = new Worker("/receivers/worker-echo.js", { type: "module" });
+                const controlSab = new SharedArrayBuffer(32);
+                const dataSab = new SharedArrayBuffer(payloadBytes);
+                const ready = waitForMessage(worker, (d) => d && d.type === "sab-ready", 5000);
+                worker.postMessage({ type: "sab-work-attach", controlSab, dataSab });
+                await ready;
+                return { worker, control: new Int32Array(controlSab), data: new Uint8Array(dataSab), seq: 0 };
+              },
+              step: async (ctx, _i, seed) => {
+                fillDeterministicBytes(ctx.data, seed);
+                const seq = ++ctx.seq;
+                const prevAck = Atomics.load(ctx.control, 1);
+                const waiter = Atomics.waitAsync(ctx.control, 1, prevAck);
+                const t0 = performance.now();
+                Atomics.store(ctx.control, 2, payloadBytes | 0);
+                Atomics.store(ctx.control, 3, seed | 0);
+                Atomics.store(ctx.control, 5, Math.round(workMs * 1000) | 0);
+                Atomics.store(ctx.control, 0, seq);
+                Atomics.notify(ctx.control, 0, 1);
+                const tSend = performance.now();
+                if (waiter.async) await waiter.value;
+                const t1 = performance.now();
+                return {
+                  rttMs: t1 - t0,
+                  sendBlockMs: tSend - t0,
+                  checksum: computeEchoTagChecksum(seed, "rw-breakeven"),
+                };
+              },
+              teardown: (ctx) => {
+                Atomics.store(ctx.control, 0, -1);
+                Atomics.notify(ctx.control, 0, 1);
+                ctx.worker.terminate();
+              },
+              metaExtra: { strategy: "SharedArrayBuffer In-Place" },
+            }),
+          );
+        }
+      }
+
+      const mainMedian = mainMetric.p50Ms || workMs;
+      for (const m of results) {
+        if (m.status === "ok") {
+          m.meta = {
+            ...(m.meta || {}),
+            ipcOverheadMs: m.variant === "main-inline" ? 0 : round2(Math.max(0, m.p50Ms - mainMedian)),
+            mainThreadBlockedMs: round2(m.sendBlockP50Ms ?? 0),
+          };
+        }
+      }
+      return results;
+    }
+
+    case "realworld.offscreencanvas-models": {
+      const width = 640;
+      const height = 360;
+      const frames = 15;
+      const results = [];
+
+      const attachCanvasMeta = (m, strategy, mainBlockedAvgMs) => {
+        if (m.status === "ok" && m.p50Ms > 0) {
+          const msPerFrame = round2(m.p50Ms / frames);
+          m.meta = {
+            ...(m.meta || {}),
+            strategy,
+            frames,
+            msPerFrame,
+            achievableFps: round2(1000 / msPerFrame),
+            mainThreadBlockedMs: round2(mainBlockedAvgMs),
+          };
+        }
+        return m;
+      };
+
+      // 1. Main-Thread Canvas 2D
+      let mainBlocks = [];
+      const mainRes = await runSampleLoop({
+        caseId,
+        variant: "main-canvas2d",
+        payloadBytes,
+        warmup,
+        iterations,
+        workSeed,
+        signal,
+        setup: () => {
+          mainBlocks = [];
+          const c = document.createElement("canvas");
+          c.width = width;
+          c.height = height;
+          return { ctx: c.getContext("2d") };
+        },
+        step: async (ctx, _i, seed, isTimed) => {
+          const t0 = performance.now();
+          for (let f = 0; f < frames; f++) {
+            drawCanvasSceneLocal(ctx.ctx, width, height, seed, f);
+          }
+          const t1 = performance.now();
+          if (isTimed) mainBlocks.push(t1 - t0);
+          return { rttMs: t1 - t0, checksum: computeEchoTagChecksum(seed, "rw-canvas") };
+        },
+      });
+      const avgMain = mainBlocks.length ? mainBlocks.reduce((a, b) => a + b, 0) / mainBlocks.length : mainRes.p50Ms;
+      results.push(attachCanvasMeta(mainRes, "Main-Thread Canvas2D", avgMain));
+
+      if (capabilities.worker && capabilities.offscreenCanvas) {
+        // 2. Worker ImageData Clone Round-Trip
+        let putTimes = [];
+        const imgDataRes = await runSampleLoop({
+          caseId,
+          variant: "worker-imagedata-rt",
+          payloadBytes,
+          warmup,
+          iterations,
+          workSeed,
+          signal,
+          setup: () => {
+            putTimes = [];
+            const c = document.createElement("canvas");
+            c.width = width;
+            c.height = height;
+            return { client: createWorkerSession(), ctx: c.getContext("2d") };
+          },
+          step: async (ctx, _i, seed, isTimed) => {
+            let mainPut = 0;
+            const t0 = performance.now();
+            for (let f = 0; f < frames; f++) {
+              const res = await ctx.client.call({
+                type: "imagedata-render",
+                width,
+                height,
+                seed,
+                frameIdx: f,
+              }).promise;
+              const tp0 = performance.now();
+              ctx.ctx.putImageData(res.imageData, 0, 0);
+              mainPut += performance.now() - tp0;
+            }
+            const t1 = performance.now();
+            if (isTimed) putTimes.push(mainPut);
+            return { rttMs: t1 - t0, sendBlockMs: mainPut, checksum: computeEchoTagChecksum(seed, "rw-canvas") };
+          },
+          teardown: (ctx) => ctx.client.close(),
+        });
+        const avgPut = putTimes.length ? putTimes.reduce((a, b) => a + b, 0) / putTimes.length : 0;
+        results.push(attachCanvasMeta(imgDataRes, "Worker ImageData Clone RT", avgPut));
+
+        // 3. Worker OffscreenCanvas -> transferToImageBitmap() Round-Trip
+        let drawTimes = [];
+        const bmpRes = await runSampleLoop({
+          caseId,
+          variant: "worker-imagebitmap-rt",
+          payloadBytes,
+          warmup,
+          iterations,
+          workSeed,
+          signal,
+          setup: () => {
+            drawTimes = [];
+            const c = document.createElement("canvas");
+            c.width = width;
+            c.height = height;
+            return { client: createWorkerSession(), ctx: c.getContext("2d") };
+          },
+          step: async (ctx, _i, seed, isTimed) => {
+            let mainDraw = 0;
+            const t0 = performance.now();
+            for (let f = 0; f < frames; f++) {
+              const res = await ctx.client.call({
+                type: "offscreen-to-bitmap",
+                width,
+                height,
+                seed,
+                frameIdx: f,
+              }).promise;
+              const td0 = performance.now();
+              ctx.ctx.drawImage(res.bitmap, 0, 0);
+              res.bitmap.close();
+              mainDraw += performance.now() - td0;
+            }
+            const t1 = performance.now();
+            if (isTimed) drawTimes.push(mainDraw);
+            return { rttMs: t1 - t0, sendBlockMs: mainDraw, checksum: computeEchoTagChecksum(seed, "rw-canvas") };
+          },
+          teardown: (ctx) => ctx.client.close(),
+        });
+        const avgDraw = drawTimes.length ? drawTimes.reduce((a, b) => a + b, 0) / drawTimes.length : 0;
+        results.push(attachCanvasMeta(bmpRes, "Worker ImageBitmap Transfer RT", avgDraw));
+      }
+
+      // 4. Direct Worker OffscreenCanvas Render (Zero Pixel Return)
+      if (capabilities.worker && capabilities.offscreenCanvasControl) {
+        let sendSum = [];
+        const directRes = await runSampleLoop({
+          caseId,
+          variant: "offscreencanvas-direct",
+          payloadBytes,
+          warmup,
+          iterations,
+          workSeed,
+          signal,
+          setup: async () => {
+            sendSum = [];
+            const client = createWorkerSession();
+            const c = document.createElement("canvas");
+            c.width = width;
+            c.height = height;
+            const offscreen = c.transferControlToOffscreen();
+            await client.call({ type: "offscreen-attach", seed: 1, canvas: offscreen, tag: "rw-canvas" }, [offscreen]).promise;
+            return { client };
+          },
+          step: async (ctx, _i, seed, isTimed) => {
+            let blockTotal = 0;
+            const t0 = performance.now();
+            for (let f = 0; f < frames; f++) {
+              const { promise, sendBlockMs } = ctx.client.call({
+                type: "offscreen-render",
+                width,
+                height,
+                seed,
+                frameIdx: f,
+              });
+              blockTotal += sendBlockMs;
+              await promise;
+            }
+            const t1 = performance.now();
+            if (isTimed) sendSum.push(blockTotal);
+            return { rttMs: t1 - t0, sendBlockMs: blockTotal, checksum: computeEchoTagChecksum(seed, "rw-canvas") };
+          },
+          teardown: (ctx) => ctx.client.close(),
+        });
+        const avgDirectBlock = sendSum.length ? sendSum.reduce((a, b) => a + b, 0) / sendSum.length : 0;
+        results.push(attachCanvasMeta(directRes, "Worker OffscreenCanvas Direct", avgDirectBlock));
+      }
+
+      return results;
+    }
+
+    case "realworld.process-isolation-probe": {
+      const peers = resolvePeerOrigins(config);
+      const spinMs = 25;
+      const results = [];
+
+      const runSpinProbe = async (variant, strategy, createChannel) => {
+        try {
+          const metric = await runSampleLoop({
+            caseId,
+            variant,
+            payloadBytes,
+            warmup,
+            iterations,
+            workSeed,
+            signal,
+            setup: createChannel,
+            step: async (ctx, _i, seed) => {
+              const t0 = performance.now();
+              const replyPromise = ctx.sendProbe(seed, 4);
+              const spinStartAbs = performance.timeOrigin + performance.now();
+              const spinStartPerf = performance.now();
+              while (performance.now() - spinStartPerf < spinMs) {
+                // Intentionally block main thread event loop to test true parallel execution
+              }
+              const spinEndAbs = performance.timeOrigin + performance.now();
+              const res = await replyPromise;
+              const t1 = performance.now();
+              const overlapMs = Math.max(
+                0,
+                Math.min(spinEndAbs, res.tDone) - Math.max(spinStartAbs, res.tRecv),
+              );
+              const parallel = res.tRecv < spinEndAbs - 2 && overlapMs >= 1.5;
+              ctx.meta = {
+                strategy,
+                parallelWithMainThread: parallel,
+                overlapMs: round2(overlapMs),
+                receiverOriginAgentCluster: res.originAgentCluster ?? null,
+                receiverCrossOriginIsolated: res.crossOriginIsolated ?? null,
+                spinMs,
+              };
+              return { rttMs: t1 - t0, checksum: res.checksum };
+            },
+            teardown: (ctx) => ctx.close(),
+          });
+          return metric;
+        } catch (err) {
+          return buildStatusMetric(caseId, payloadBytes, "skipped", `${strategy}: ${err.message}`, variant);
+        }
+      };
+
+      const makeIframeProbe = (src, targetOrigin, sandbox = "") => async () => {
+        const iframe = document.createElement("iframe");
+        iframe.hidden = true;
+        if (sandbox) iframe.sandbox = sandbox;
+        iframe.src = src;
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            iframe.remove();
+            reject(new Error("Iframe load timed out"));
+          }, 8000);
+          function onReady(ev) {
+            if (ev.source === iframe.contentWindow && ev.data?.type === "bench-frame-ready") {
+              clearTimeout(timer);
+              window.removeEventListener("message", onReady);
+              resolve();
+            }
+          }
+          window.addEventListener("message", onReady);
+          document.body.append(iframe);
+        });
+        const mc = new MessageChannel();
+        const attached = waitForMessage(mc.port1, (d) => d && d.type === "port-attached", 5000);
+        iframe.contentWindow.postMessage({ type: "attach-port" }, targetOrigin, [mc.port2]);
+        await attached;
+        let seq = 0;
+        const pending = new Map();
+        mc.port1.addEventListener("message", (ev) => {
+          const d = ev.data;
+          if (d?.type === "parallel-probe-ack") {
+            const r = pending.get(d.seq);
+            if (r) {
+              pending.delete(d.seq);
+              r(d);
+            }
+          }
+        });
+        mc.port1.start();
+        return {
+          sendProbe(seed, workMs) {
+            const id = ++seq;
+            const p = new Promise((r) => pending.set(id, r));
+            mc.port1.postMessage({ type: "parallel-probe", seq: id, seed, workMs });
+            return p;
+          },
+          close() {
+            pending.clear();
+            mc.port1.close();
+            iframe.remove();
+          },
+        };
+      };
+
+      if (capabilities.worker) {
+        results.push(
+          await runSpinProbe("dedicated-worker", "Dedicated Worker", () => {
+            const client = createWorkerSession();
+            return {
+              sendProbe: (seed, workMs) => client.call({ type: "parallel-probe", seed, workMs }).promise,
+              close: () => client.close(),
+            };
+          }),
+        );
+      }
+
+      if (capabilities.sharedWorker) {
+        results.push(
+          await runSpinProbe("shared-worker", "SharedWorker", async () => {
+            const sw = new SharedWorker(
+              `/receivers/shared-worker.js?iso=${crypto.randomUUID().slice(0, 8)}`,
+              { type: "module" },
+            );
+            await waitForMessage(sw.port, (d) => d && d.type === "ready", 5000);
+            let seq = 0;
+            const pending = new Map();
+            sw.port.addEventListener("message", (ev) => {
+              const d = ev.data;
+              if (d?.type === "parallel-probe-ack") {
+                const r = pending.get(d.seq);
+                if (r) {
+                  pending.delete(d.seq);
+                  r(d);
+                }
+              }
+            });
+            sw.port.start();
+            return {
+              sendProbe: (seed, workMs) => {
+                const id = ++seq;
+                const p = new Promise((r) => pending.set(id, r));
+                sw.port.postMessage({ type: "parallel-probe", seq: id, seed, workMs });
+                return p;
+              },
+              close: () => {
+                pending.clear();
+                sw.port.close();
+              },
+            };
+          }),
+        );
+      }
+
+      if (capabilities.serviceWorker) {
+        results.push(
+          await runSpinProbe("service-worker", "ServiceWorker", async () => {
+            const sw = await ensureActiveServiceWorker();
+            const mc = new MessageChannel();
+            const ready = waitForMessage(mc.port1, (d) => d && d.type === "port-attached", 5000);
+            sw.postMessage({ type: "attach-port", port: mc.port2 }, [mc.port2]);
+            await ready;
+            let seq = 0;
+            const pending = new Map();
+            mc.port1.addEventListener("message", (ev) => {
+              const d = ev.data;
+              if (d?.type === "parallel-probe-ack") {
+                const r = pending.get(d.seq);
+                if (r) {
+                  pending.delete(d.seq);
+                  r(d);
+                }
+              }
+            });
+            mc.port1.start();
+            return {
+              sendProbe: (seed, workMs) => {
+                const id = ++seq;
+                const p = new Promise((r) => pending.set(id, r));
+                mc.port1.postMessage({ type: "parallel-probe", seq: id, seed, workMs });
+                return p;
+              },
+              close: () => {
+                pending.clear();
+                mc.port1.close();
+              },
+            };
+          }),
+        );
+      }
+
+      results.push(
+        await runSpinProbe(
+          "same-origin-iframe",
+          "Same-Origin Iframe",
+          makeIframeProbe("/receivers/frame.html", location.origin),
+        ),
+      );
+
+      results.push(
+        await runSpinProbe(
+          "sandbox-opaque",
+          "Sandboxed Opaque Iframe",
+          makeIframeProbe("/receivers/frame.html", "*", "allow-scripts"),
+        ),
+      );
+
+      const modeQuery = capabilities.crossOriginIsolated ? "" : "?mode=standard";
+      if (peers.sameSiteOacOff) {
+        results.push(
+          await runSpinProbe(
+            "samesite-oac-off",
+            "Same-Site Iframe (OAC:?0)",
+            makeIframeProbe(`${peers.sameSiteOacOff}/receivers/frame.html${modeQuery}`, peers.sameSiteOacOff),
+          ),
+        );
+      }
+      if (peers.sameSiteOacOn) {
+        results.push(
+          await runSpinProbe(
+            "samesite-oac-on",
+            "Same-Site Iframe (OAC:?1)",
+            makeIframeProbe(`${peers.sameSiteOacOn}/receivers/frame.html${modeQuery}`, peers.sameSiteOacOn),
+          ),
+        );
+      }
+      if (peers.crossSiteEtld) {
+        results.push(
+          await runSpinProbe(
+            "cross-site-etld",
+            "Cross-Site eTLD+1 Iframe",
+            makeIframeProbe(`${peers.crossSiteEtld}/receivers/frame.html${modeQuery}`, peers.crossSiteEtld),
+          ),
+        );
+      }
+
+      return results;
     }
 
     default:

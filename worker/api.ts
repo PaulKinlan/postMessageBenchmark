@@ -83,6 +83,8 @@ export async function handleApiRoute(
       suiteVersion: env.SUITE_VERSION || "1.0.0",
       serverMode,
       peerOrigin: (env.PEER_ORIGIN ?? "").trim(),
+      oacPeerOrigin: (env.OAC_PEER_ORIGIN ?? "").trim(),
+      crossSitePeerOrigin: (env.CROSS_SITE_PEER_ORIGIN ?? "").trim(),
       turnstileSiteKey: (env.TURNSTILE_SITE_KEY ?? "").trim(),
       turnstileRequired: Boolean(env.TURNSTILE_SECRET && env.TURNSTILE_SECRET.trim().length > 0),
       isolationModes: ["isolated", "standard"],
