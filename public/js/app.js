@@ -73,10 +73,12 @@ function configureCrossOriginPopupButton(btn, {
   if (!btn) return;
   if (!available) {
     btn.disabled = true;
+    btn.classList.remove("btn-mode-reload");
     btn.title = missingTitle;
     return;
   }
   btn.disabled = false;
+  btn.classList.toggle("btn-mode-reload", Boolean(state.capabilities.crossOriginIsolated));
   if (state.capabilities.crossOriginIsolated) {
     btn.textContent = isolatedLabel;
     btn.title = isolatedTitle;
@@ -131,25 +133,25 @@ function renderEnvStrip() {
   configureCrossOriginPopupButton($("btn-manual-popup-cross"), {
     available: Boolean(crossPeer),
     missingTitle: "Requires PEER_ORIGIN or localhost↔127.0.0.1",
-    isolatedLabel: "Cross-Origin Popup (Standard Mode →)",
+    isolatedLabel: "Cross-Origin Popup ↻ Reloads in Standard Mode",
     isolatedTitle:
-      "COOP: same-origin blocks cross-origin window.open() on /. Click to switch to Standard Mode (/standard/) where cross-origin popups are enabled.",
+      "Reloads this page into Standard Mode (/standard/) without COOP so cross-origin window.open() can keep window.opener. Unsaved results on this page will be cleared.",
     standardLabel: "Cross-Origin Popup (window.open)",
   });
 
   configureCrossOriginPopupButton($("btn-manual-popup-etld"), {
     available: Boolean(peers.crossSiteEtld),
     missingTitle: "Requires CROSS_SITE_PEER_ORIGIN",
-    isolatedLabel: "Cross-Site eTLD+1 Popup (Standard Mode →)",
+    isolatedLabel: "Cross-Site eTLD+1 Popup ↻ Reloads in Standard Mode",
     isolatedTitle:
-      "COOP: same-origin blocks cross-origin window.open() on /. Click to switch to Standard Mode (/standard/) where cross-site eTLD+1 popups are enabled.",
+      "Reloads this page into Standard Mode (/standard/) without COOP so cross-site eTLD+1 window.open() can keep window.opener. Unsaved results on this page will be cleared.",
     standardLabel: "Cross-Site eTLD+1 Popup",
   });
 
   const manualNote = $("manual-strip-note");
   if (manualNote) {
     manualNote.textContent = state.capabilities.crossOriginIsolated
-      ? "Cross-origin iframes (OAC ?0, OAC ?1, eTLD+1) run directly here. Cross-origin window.open() popups switch to Standard Mode (/standard/) because COOP: same-origin severs cross-origin window.opener."
+      ? "Cross-origin iframes (OAC ?0, OAC ?1, eTLD+1) run inline here. Cross-origin window.open() popup buttons reload this page into Standard Mode (/standard/) without COOP (clearing unsaved results on this page)."
       : "Standard Mode (no COOP): both cross-origin iframes and cross-origin window.open() popups run directly here.";
   }
 }
@@ -571,6 +573,14 @@ async function init() {
     button.classList.remove("btn-highlight");
     if (state.running) return;
     if (state.capabilities.crossOriginIsolated) {
+      if (
+        state.metrics.length > 0 &&
+        !window.confirm(
+          "Switching to Standard Mode (/standard/) reloads this page and clears your current unsaved benchmark results. Continue?",
+        )
+      ) {
+        return;
+      }
       location.assign(`/standard/?prompt=${promptKey}`);
       return;
     }

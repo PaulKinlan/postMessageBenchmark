@@ -481,6 +481,12 @@ input[type="search"] {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+.btn-mode-reload {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--amber) 55%, var(--rule));
+  background: var(--surface-subtle);
+}
+
 .manual-strip {
   display: flex;
   flex-wrap: wrap;
