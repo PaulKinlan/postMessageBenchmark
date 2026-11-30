@@ -17,9 +17,19 @@ import {
   renderScalingCurveSvg,
 } from "/js/charts.js";
 import { executeBenchmarkQueue } from "/js/runner.js";
-import { buildBenchmarkTasks, buildManualTask } from "/js/suite.js";
+import { buildBenchmarkTasks, buildFocusedTasks, buildManualTask } from "/js/suite.js";
 
 const $ = (id) => document.getElementById(id);
+
+const CROSS_ORIGIN_IFRAME_CASES = [
+  "iframe.cross-origin-postmessage",
+  "iframe.cross-origin-port",
+  "iframe.samesite-oac-off",
+  "iframe.samesite-oac-on",
+  "iframe.cross-site-etld-postmessage",
+  "iframe.cross-site-etld-port",
+  "realworld.process-isolation-probe",
+];
 
 const state = {
   config: {
@@ -53,10 +63,34 @@ function randomHexClient(byteLen = 16) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function configureCrossOriginPopupButton(btn, {
+  available,
+  missingTitle,
+  isolatedLabel,
+  isolatedTitle,
+  standardLabel,
+}) {
+  if (!btn) return;
+  if (!available) {
+    btn.disabled = true;
+    btn.title = missingTitle;
+    return;
+  }
+  btn.disabled = false;
+  if (state.capabilities.crossOriginIsolated) {
+    btn.textContent = isolatedLabel;
+    btn.title = isolatedTitle;
+  } else {
+    btn.textContent = standardLabel;
+    btn.title = "";
+  }
+}
+
 function renderEnvStrip() {
   state.isolationMode = state.capabilities.crossOriginIsolated ? "isolated" : "standard";
   const peers = resolvePeerOrigins(state.config);
-  const peer = peers.sameSiteOacOff || peers.crossSiteEtld;
+  const crossPeer =
+    peers.sameSiteOacOff || peers.crossSiteEtld || resolveCrossOriginPeer(state.config.peerOrigin);
 
   $("env-browser").textContent = `${state.browserInfo.browserFamily} ${state.browserInfo.browserVersion} · ${state.browserInfo.osFamily}`;
   $("env-cores").textContent = state.browserInfo.hardwareConcurrency
@@ -86,27 +120,37 @@ function renderEnvStrip() {
     .join("");
   $("capability-grid").innerHTML = capList;
 
-  const crossPopupBtn = $("btn-manual-popup-cross");
-  if (crossPopupBtn) {
-    if (state.capabilities.crossOriginIsolated) {
-      crossPopupBtn.disabled = true;
-      crossPopupBtn.title = "Switch to Standard (/standard/) mode to test cross-origin window.open() popups";
-    } else if (!peer) {
-      crossPopupBtn.disabled = true;
-      crossPopupBtn.title = "Requires PEER_ORIGIN or localhost↔127.0.0.1";
-    } else {
-      crossPopupBtn.disabled = false;
-    }
+  const crossIframesBtn = $("btn-manual-cross-iframes");
+  if (crossIframesBtn) {
+    crossIframesBtn.disabled = !peers.anyCrossOrigin;
+    crossIframesBtn.title = peers.anyCrossOrigin
+      ? "Run cross-origin, Origin-Agent-Cluster (?0 vs ?1), cross-site eTLD+1 iframe, and process isolation benchmarks"
+      : "Requires PEER_ORIGIN, OAC_PEER_ORIGIN, CROSS_SITE_PEER_ORIGIN, or localhost↔127.0.0.1";
   }
 
-  const etldPopupBtn = $("btn-manual-popup-etld");
-  if (etldPopupBtn) {
-    if (state.capabilities.crossOriginIsolated || !peers.crossSiteEtld) {
-      etldPopupBtn.disabled = true;
-      etldPopupBtn.title = "Switch to Standard (/standard/) mode with CROSS_SITE_PEER_ORIGIN configured";
-    } else {
-      etldPopupBtn.disabled = false;
-    }
+  configureCrossOriginPopupButton($("btn-manual-popup-cross"), {
+    available: Boolean(crossPeer),
+    missingTitle: "Requires PEER_ORIGIN or localhost↔127.0.0.1",
+    isolatedLabel: "Cross-Origin Popup (Standard Mode →)",
+    isolatedTitle:
+      "COOP: same-origin blocks cross-origin window.open() on /. Click to switch to Standard Mode (/standard/) where cross-origin popups are enabled.",
+    standardLabel: "Cross-Origin Popup (window.open)",
+  });
+
+  configureCrossOriginPopupButton($("btn-manual-popup-etld"), {
+    available: Boolean(peers.crossSiteEtld),
+    missingTitle: "Requires CROSS_SITE_PEER_ORIGIN",
+    isolatedLabel: "Cross-Site eTLD+1 Popup (Standard Mode →)",
+    isolatedTitle:
+      "COOP: same-origin blocks cross-origin window.open() on /. Click to switch to Standard Mode (/standard/) where cross-site eTLD+1 popups are enabled.",
+    standardLabel: "Cross-Site eTLD+1 Popup",
+  });
+
+  const manualNote = $("manual-strip-note");
+  if (manualNote) {
+    manualNote.textContent = state.capabilities.crossOriginIsolated
+      ? "Cross-origin iframes (OAC ?0, OAC ?1, eTLD+1) run directly here. Cross-origin window.open() popups switch to Standard Mode (/standard/) because COOP: same-origin severs cross-origin window.opener."
+      : "Standard Mode (no COOP): both cross-origin iframes and cross-origin window.open() popups run directly here.";
   }
 }
 
@@ -433,6 +477,23 @@ async function init() {
   renderEnvStrip();
   mountTurnstileIfConfigured();
 
+  if (!state.capabilities.crossOriginIsolated) {
+    const prompt = new URLSearchParams(location.search).get("prompt");
+    const promptBtn =
+      prompt === "popup-cross"
+        ? $("btn-manual-popup-cross")
+        : prompt === "popup-etld"
+          ? $("btn-manual-popup-etld")
+          : null;
+    if (promptBtn && !promptBtn.disabled) {
+      promptBtn.classList.add("btn-highlight");
+      promptBtn.focus();
+      promptBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+      $("progress-text").textContent =
+        "Standard Mode active (no COOP) — click the highlighted button to launch the cross-origin popup test.";
+    }
+  }
+
   // Populate category checkboxes
   const catWrap = $("category-filters");
   catWrap.innerHTML = CATEGORIES.map(
@@ -469,6 +530,16 @@ async function init() {
     }
   });
 
+  $("btn-manual-cross-iframes")?.addEventListener("click", () => {
+    if (state.running) return;
+    const tasks = buildFocusedTasks(CROSS_ORIGIN_IFRAME_CASES, {
+      presetId: "quick",
+      capabilities: state.capabilities,
+      config: state.config,
+    });
+    void runTasks(tasks, "custom");
+  });
+
   $("btn-manual-popup-same")?.addEventListener("click", () => {
     if (state.running) return;
     const modeQuery = state.capabilities.crossOriginIsolated ? "" : "?mode=standard";
@@ -488,50 +559,67 @@ async function init() {
     void runTasks(tasks, "manual");
   });
 
-  $("btn-manual-popup-cross")?.addEventListener("click", () => {
+  const handleCrossPopupClick = ({
+    button,
+    promptKey,
+    resolveTargetOrigin,
+    windowName,
+    caseId,
+    missingMessage,
+    blockedMessage,
+  }) => {
+    button.classList.remove("btn-highlight");
     if (state.running) return;
-    const peer = resolveCrossOriginPeer(state.config.peerOrigin);
-    if (!peer || state.capabilities.crossOriginIsolated) {
-      $("progress-text").textContent = "Cross-origin popup requires /standard/ mode and a reachable cross-origin peer.";
+    if (state.capabilities.crossOriginIsolated) {
+      location.assign(`/standard/?prompt=${promptKey}`);
+      return;
+    }
+    const targetOrigin = resolveTargetOrigin();
+    if (!targetOrigin) {
+      $("progress-text").textContent = missingMessage;
       return;
     }
     const popup = window.open(
-      `${peer}/receivers/popup.html?mode=standard`,
-      "postbench_popup",
+      `${targetOrigin}/receivers/popup.html?mode=standard`,
+      windowName,
       "popup,width=420,height=260",
     );
     if (!popup) {
-      $("progress-text").textContent = "Cross-origin popup was blocked by the browser popup blocker.";
+      $("progress-text").textContent = blockedMessage;
       return;
     }
-    const tasks = buildManualTask("popup.cross-origin-port", state.capabilities, state.config, {
+    const tasks = buildManualTask(caseId, state.capabilities, state.config, {
       popup,
-      targetOrigin: peer,
+      targetOrigin,
     });
     void runTasks(tasks, "manual");
+  };
+
+  $("btn-manual-popup-cross")?.addEventListener("click", (ev) => {
+    handleCrossPopupClick({
+      button: ev.currentTarget,
+      promptKey: "popup-cross",
+      resolveTargetOrigin: () => {
+        const peers = resolvePeerOrigins(state.config);
+        return peers.sameSiteOacOff || peers.crossSiteEtld || resolveCrossOriginPeer(state.config.peerOrigin);
+      },
+      windowName: "postbench_popup",
+      caseId: "popup.cross-origin-port",
+      missingMessage: "Cross-origin popup requires /standard/ mode and a reachable cross-origin peer.",
+      blockedMessage: "Cross-origin popup was blocked by the browser popup blocker.",
+    });
   });
 
-  $("btn-manual-popup-etld")?.addEventListener("click", () => {
-    if (state.running) return;
-    const peers = resolvePeerOrigins(state.config);
-    if (!peers.crossSiteEtld || state.capabilities.crossOriginIsolated) {
-      $("progress-text").textContent = "Cross-site eTLD+1 popup requires /standard/ mode and CROSS_SITE_PEER_ORIGIN.";
-      return;
-    }
-    const popup = window.open(
-      `${peers.crossSiteEtld}/receivers/popup.html?mode=standard`,
-      "postbench_popup_etld",
-      "popup,width=420,height=260",
-    );
-    if (!popup) {
-      $("progress-text").textContent = "Cross-site popup was blocked by the browser popup blocker.";
-      return;
-    }
-    const tasks = buildManualTask("popup.cross-site-etld-port", state.capabilities, state.config, {
-      popup,
-      targetOrigin: peers.crossSiteEtld,
+  $("btn-manual-popup-etld")?.addEventListener("click", (ev) => {
+    handleCrossPopupClick({
+      button: ev.currentTarget,
+      promptKey: "popup-etld",
+      resolveTargetOrigin: () => resolvePeerOrigins(state.config).crossSiteEtld,
+      windowName: "postbench_popup_etld",
+      caseId: "popup.cross-site-etld-port",
+      missingMessage: "Cross-site eTLD+1 popup requires /standard/ mode and CROSS_SITE_PEER_ORIGIN.",
+      blockedMessage: "Cross-site popup was blocked by the browser popup blocker.",
     });
-    void runTasks(tasks, "manual");
   });
 
   $("btn-manual-audioworklet")?.addEventListener("click", () => {

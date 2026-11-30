@@ -41,23 +41,13 @@ export async function runSingleCatalogEntry(def, payloadBytes, warmup, iteration
   }
 }
 
-/**
- * Expand selected preset + categories into an ordered list of runnable benchmark tasks.
- */
-export function buildBenchmarkTasks({
-  presetId = "standard",
-  selectedCategories = null,
-  capabilities,
-  config,
-}) {
+function buildTasksFromDefs(defs, { presetId = "standard", capabilities, config }) {
   const preset = PRESETS[presetId] || PRESETS.standard;
   const allowedSizes = new Set(preset.sizes);
-  const categorySet = selectedCategories ? new Set(selectedCategories) : null;
   const tasks = [];
 
-  for (const def of BENCHMARK_CATALOG) {
-    if (def.manualOnly) continue;
-    if (categorySet && !categorySet.has(def.category)) continue;
+  for (const def of defs) {
+    if (!def || def.manualOnly) continue;
 
     // Determine which payload sizes apply for this preset
     let sizesToRun = def.sizes;
@@ -98,6 +88,33 @@ export function buildBenchmarkTasks({
   }
 
   return tasks;
+}
+
+/**
+ * Expand selected preset + categories into an ordered list of runnable benchmark tasks.
+ */
+export function buildBenchmarkTasks({
+  presetId = "standard",
+  selectedCategories = null,
+  capabilities,
+  config,
+}) {
+  const categorySet = selectedCategories ? new Set(selectedCategories) : null;
+  const defs = BENCHMARK_CATALOG.filter(
+    (def) => !def.manualOnly && (!categorySet || categorySet.has(def.category)),
+  );
+  return buildTasksFromDefs(defs, { presetId, capabilities, config });
+}
+
+/**
+ * Expand an explicit list of non-manual case IDs into runnable tasks.
+ */
+export function buildFocusedTasks(
+  caseIds,
+  { presetId = "quick", capabilities, config },
+) {
+  const defs = caseIds.map((id) => getCaseDefinition(id)).filter(Boolean);
+  return buildTasksFromDefs(defs, { presetId, capabilities, config });
 }
 
 export function buildManualTask(caseId, capabilities, config, manualHandles = {}) {
