@@ -89,6 +89,16 @@ function applySecurityHeaders(response: Response, url: URL, env: AppEnv, serverM
     headers.set("cache-control", "no-cache");
   }
 
+  if (url.pathname === "/speculation.json") {
+    headers.set("content-type", "application/speculationrules+json; charset=utf-8");
+    headers.set("cache-control", "public, max-age=300");
+  } else if (
+    (headers.get("content-type") || "").includes("text/html") &&
+    !url.pathname.startsWith("/receivers/")
+  ) {
+    headers.set("speculation-rules", '"/speculation.json"');
+  }
+
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

@@ -1,4 +1,5 @@
 import { formatBytes } from "/shared/catalog.js";
+import { safeSetHTML } from "/js/safe-html.js";
 
 function esc(val) {
   return String(val ?? "").replace(/[&<>"]/g, (ch) => ({
@@ -62,7 +63,9 @@ export function renderHypothesisStrip(container, metrics) {
       ? `${(rpcSeq.p50Ms / rpcBatch.p50Ms).toFixed(0)}× faster`
       : "Pending";
 
-  container.innerHTML = `
+  safeSetHTML(
+    container,
+    `
     <div class="stat-card">
       <div class="stat-card-label">Small Control Message (64 B RTT)</div>
       <div class="stat-card-num num">${smallControl ? fmtMs(smallControl.p50Ms) : "—"}</div>
@@ -83,7 +86,8 @@ export function renderHypothesisStrip(container, metrics) {
       <div class="stat-card-num num">${rpcSeq && rpcBatch ? `${fmtMs(rpcSeq.p50Ms)} vs ${fmtMs(rpcBatch.p50Ms)}` : "—"}</div>
       <div class="stat-card-note">Batching is <strong>${esc(rpcSpeedup)}</strong></div>
     </div>
-  `;
+  `,
+  );
 }
 
 const SERIES_SPEC = [
@@ -148,7 +152,10 @@ export function renderScalingCurveSvg(container, metrics, yMode = "latency", ser
   }
 
   if (populated.length === 0) {
-    container.innerHTML = `<p class="stat-card-note">Run Worker, SAB, SW, Baseline, or Origin benchmarks to render the payload scaling curve.</p>`;
+    safeSetHTML(
+      container,
+      `<p class="stat-card-note">Run Worker, SAB, SW, Baseline, or Origin benchmarks to render the payload scaling curve.</p>`,
+    );
     return;
   }
 
@@ -217,7 +224,9 @@ export function renderScalingCurveSvg(container, metrics, yMode = "latency", ser
     )
     .join("");
 
-  container.innerHTML = `
+  safeSetHTML(
+    container,
+    `
     <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Payload size scaling chart comparing IPC transport mechanisms">
       <title>Payload Size Scaling (${yMode === "throughput" ? "Throughput MiB/s" : "Median RTT ms"})</title>
       ${gridLines}
@@ -227,7 +236,8 @@ export function renderScalingCurveSvg(container, metrics, yMode = "latency", ser
       ${linesSvg}
     </svg>
     <div class="chart-legend">${legendHtml}</div>
-  `;
+  `,
+  );
 }
 
 /**
@@ -240,7 +250,7 @@ export function renderChannelWhiskerSvg(container, metrics, targetBytes = 64) {
     .slice(0, 14);
 
   if (rows.length === 0) {
-    container.innerHTML = `<p class="stat-card-note">No completed cases at ${esc(formatBytes(targetBytes))} yet.</p>`;
+    safeSetHTML(container, `<p class="stat-card-note">No completed cases at ${esc(formatBytes(targetBytes))} yet.</p>`);
     return;
   }
 
@@ -276,13 +286,16 @@ export function renderChannelWhiskerSvg(container, metrics, targetBytes = 64) {
     })
     .join("");
 
-  container.innerHTML = `
+  safeSetHTML(
+    container,
+    `
     <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Channel p50 and p95 latency comparison at ${esc(formatBytes(targetBytes))}">
       <title>Channel Latency Comparison (${esc(formatBytes(targetBytes))})</title>
       ${refBand}
       ${bars}
     </svg>
-  `;
+  `,
+  );
 }
 
 /**
@@ -291,7 +304,10 @@ export function renderChannelWhiskerSvg(container, metrics, targetBytes = 64) {
 export function renderRealworldScorecards(container, metrics) {
   const rw = metrics.filter((m) => m.caseId.startsWith("realworld.") && m.status === "ok");
   if (rw.length === 0) {
-    container.innerHTML = `<p class="stat-card-note">Run Real-World App Scenarios to see RPC batching, 720p video frame pipeline, state tree sync, UI-load tail latency, and main-thread jank comparisons.</p>`;
+    safeSetHTML(
+      container,
+      `<p class="stat-card-note">Run Real-World App Scenarios to see RPC batching, 720p video frame pipeline, state tree sync, UI-load tail latency, and main-thread jank comparisons.</p>`,
+    );
     return;
   }
 
@@ -376,7 +392,7 @@ export function renderRealworldScorecards(container, metrics) {
     })
     .join("");
 
-  container.innerHTML = cardsHtml;
+  safeSetHTML(container, cardsHtml);
 }
 
 /**
@@ -387,7 +403,7 @@ export function renderCrossBrowserChart(container, groups, targetCaseId, targetB
     (g) => g.caseId === targetCaseId && g.payloadBytes === targetBytes,
   );
   if (matching.length === 0) {
-    container.innerHTML = `<p class="stat-card-note">No stored multi-browser runs match ${esc(targetCaseId)} yet.</p>`;
+    safeSetHTML(container, `<p class="stat-card-note">No stored multi-browser runs match ${esc(targetCaseId)} yet.</p>`);
     return;
   }
 
@@ -412,12 +428,15 @@ export function renderCrossBrowserChart(container, groups, targetCaseId, targetB
     })
     .join("");
 
-  container.innerHTML = `
+  safeSetHTML(
+    container,
+    `
     <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cross-browser median latency for ${esc(targetCaseId)}">
       <title>Cross-Browser Comparison: ${esc(targetCaseId)}</title>
       ${bars}
     </svg>
-  `;
+  `,
+  );
 }
 
 const ORIGIN_COMPARE_GROUPS = [
@@ -579,11 +598,14 @@ export function renderOriginComparison(container, metricsOrGroups, targetBytes =
   }).filter(Boolean);
 
   if (cards.length === 0) {
-    container.innerHTML = `<p class="stat-card-note">No same-origin or cross-origin measurements at ${esc(formatBytes(targetBytes))} yet. Click <strong>Same-Origin vs Cross-Origin Iframes</strong> above (or run the popup buttons in Standard Mode) to compare them side by side.</p>`;
+    safeSetHTML(
+      container,
+      `<p class="stat-card-note">No same-origin or cross-origin measurements at ${esc(formatBytes(targetBytes))} yet. Click <strong>Same-Origin vs Cross-Origin Iframes</strong> above (or run the popup buttons in Standard Mode) to compare them side by side.</p>`,
+    );
     return;
   }
 
-  container.innerHTML = cards.join("");
+  safeSetHTML(container, cards.join(""));
 }
 
 export { fmtMs, esc };

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
+  <script src="/js/theme-init.js"></script>
   <meta name="description" content="PostBench: Run comprehensive cross-browser benchmarks for postMessage, Transferable objects, SharedArrayBuffer, MessageChannel, BroadcastChannel, Service Workers, iframes, popups, and real-world IPC pipelines.">
   <title>PostBench · Web IPC &amp; postMessage Benchmark Suite</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -21,7 +22,10 @@
         <a href="/methodology/">Methodology</a>
         <a href="https://github.com/PaulKinlan/postMessageBenchmark">GitHub</a>
       </nav>
-      <a class="mode-switch" href="/standard/">Switch to Standard Mode (for cross-origin popups)</a>
+      <div class="masthead-actions">
+        <button id="btn-theme-toggle" class="btn btn-sm theme-toggle" type="button" aria-pressed="false">Dark theme</button>
+        <a class="mode-switch" href="/standard/">Switch to Standard Mode (for cross-origin popups)</a>
+      </div>
     </div>
   </header>
 
@@ -62,7 +66,10 @@
           <span id="env-cores" class="env-stat-value">—</span>
         </div>
         <div class="env-stat">
-          <span class="env-stat-label">Isolation Mode</span>
+          <span class="env-stat-label">
+            Isolation Mode
+            <button id="btn-help-isolation" class="help-tip" type="button" popovertarget="help-isolation" interestfor="help-isolation" aria-label="Explain Isolation Mode and Origin-Agent-Cluster">?</button>
+          </span>
           <span id="env-isolation" class="env-stat-value">—</span>
         </div>
         <div class="env-stat">
@@ -106,6 +113,7 @@
           <button id="btn-manual-popup-cross" class="btn btn-sm" type="button">Cross-Origin Popup</button>
           <button id="btn-manual-popup-etld" class="btn btn-sm" type="button">Cross-Site eTLD+1 Popup</button>
           <button id="btn-manual-audioworklet" class="btn btn-sm" type="button">AudioWorklet Port RTT</button>
+          <button id="btn-help-reload" class="help-tip" type="button" popovertarget="help-reload-mode" interestfor="help-reload-mode">Why Standard Mode?</button>
           <span id="manual-strip-note" class="manual-note"></span>
         </div>
       </div>
@@ -213,10 +221,23 @@
     </section>
   </main>
 
-  <dialog id="case-detail-dialog" class="detail-dialog" aria-labelledby="dialog-title">
+  <div id="help-isolation" popover class="help-popover">
+    <div class="help-popover-body">
+      <strong>Isolation Mode &amp; OAC:</strong> Isolated Mode (<code>/</code>) sends <code>COOP: same-origin</code> and <code>COEP: require-corp</code> for high-resolution timers and <code>SharedArrayBuffer</code>. <code>OAC</code> reflects <code>window.originAgentCluster</code> (<code>?1</code> requests origin-keyed clustering).
+    </div>
+  </div>
+  <div id="help-reload-mode" popover class="help-popover">
+    <div class="help-popover-body">
+      <strong>Why Popups Need Standard Mode:</strong> Browsers with <code>Cross-Origin-Opener-Policy: same-origin</code> sever <code>window.opener</code> when opening cross-origin windows, so <code>/standard/</code> omits COOP/COEP to test live <code>window.open()</code> popups.
+    </div>
+  </div>
+
+  <dialog id="case-detail-dialog" class="detail-dialog" closedby="any" aria-labelledby="dialog-title">
     <div class="dialog-head">
       <h2 id="dialog-title">Case Details</h2>
-      <button id="dialog-close" class="btn btn-sm" type="button">Close</button>
+      <form method="dialog">
+        <button id="dialog-close" class="btn btn-sm" type="submit">Close</button>
+      </form>
     </div>
     <div id="dialog-body"></div>
   </dialog>

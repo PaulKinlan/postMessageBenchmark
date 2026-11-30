@@ -18,7 +18,10 @@ import {
   renderScalingCurveSvg,
 } from "/js/charts.js";
 import { executeBenchmarkQueue } from "/js/runner.js";
+import { safeSetHTML } from "/js/safe-html.js";
 import { buildBenchmarkTasks, buildFocusedTasks, buildManualTask } from "/js/suite.js";
+import "/js/ui-enhancements.js";
+import { registerRunnerWebMcpTools } from "/js/webmcp.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -109,9 +112,12 @@ function renderEnvStrip() {
   const oacState = state.capabilities.originAgentCluster;
   const oacLabel =
     oacState === true ? "OAC: true" : oacState === false ? "OAC: false" : "OAC: n/a";
-  $("env-isolation").innerHTML = state.capabilities.crossOriginIsolated
-    ? `<span class="badge badge-ok">Isolated (COOP+COEP)</span> <span class="badge badge-muted">${esc(oacLabel)}</span>`
-    : `<span class="badge badge-warn">Standard (non-isolated)</span> <span class="badge badge-muted">${esc(oacLabel)}</span>`;
+  safeSetHTML(
+    $("env-isolation"),
+    state.capabilities.crossOriginIsolated
+      ? `<span class="badge badge-ok">Isolated (COOP+COEP)</span> <span class="badge badge-muted">${esc(oacLabel)}</span>`
+      : `<span class="badge badge-warn">Standard (non-isolated)</span> <span class="badge badge-muted">${esc(oacLabel)}</span>`,
+  );
   $("env-timer").textContent =
     state.timerResolutionUs !== null ? `~${state.timerResolutionUs} µs` : "Unavailable";
 
@@ -128,7 +134,7 @@ function renderEnvStrip() {
       return `<div class="cap-item"><span>${esc(name)}</span><span class="badge ${cls}">${label}</span></div>`;
     })
     .join("");
-  $("capability-grid").innerHTML = capList;
+  safeSetHTML($("capability-grid"), capList);
 
   const crossIframesBtn = $("btn-manual-cross-iframes");
   if (crossIframesBtn) {
@@ -177,7 +183,10 @@ function renderAllVisuals() {
 function renderTables() {
   const container = $("tables-container");
   if (state.metrics.length === 0) {
-    container.innerHTML = `<p class="stat-card-note">No benchmark results yet. Choose a preset above and press <strong>Run Benchmarks</strong>.</p>`;
+    safeSetHTML(
+      container,
+      `<p class="stat-card-note">No benchmark results yet. Choose a preset above and press <strong>Run Benchmarks</strong>.</p>`,
+    );
     return;
   }
 
@@ -250,7 +259,7 @@ function renderTables() {
     `);
   }
 
-  container.innerHTML = sections.join("");
+  safeSetHTML(container, sections.join(""));
 }
 
 function openMetricDialog(metric) {
@@ -258,7 +267,9 @@ function openMetricDialog(metric) {
   const def = getCaseDefinition(metric.caseId);
   $("dialog-title").textContent = `${def ? def.label : metric.caseId} (${formatBytes(metric.payloadBytes)})`;
   const cleanCopy = { ...metric };
-  $("dialog-body").innerHTML = `
+  safeSetHTML(
+    $("dialog-body"),
+    `
     <p>${esc(def ? def.description : "")}</p>
     <p class="num">
       <strong>Status:</strong> ${esc(metric.status)} ·
@@ -276,7 +287,8 @@ function openMetricDialog(metric) {
         : ""
     }
     <pre tabindex="0"><code>${esc(JSON.stringify(cleanCopy, null, 2))}</code></pre>
-  `;
+  `,
+  );
   dlg.showModal();
 }
 
@@ -408,18 +420,21 @@ async function submitRun() {
     });
     const body = await resp.json();
     if (!resp.ok) {
-      $("submit-status").innerHTML = `<span class="badge badge-error">Rejected (${resp.status})</span> ${esc(body.error || "Unknown error")}`;
+      safeSetHTML($("submit-status"), `<span class="badge badge-error">Rejected (${resp.status})</span> ${esc(body.error || "Unknown error")}`);
       return;
     }
     state.activeSession = null; // single-use session redeemed
     state.submittedRunUrl = body.url || null;
-    $("submit-status").innerHTML = `
+    safeSetHTML(
+      $("submit-status"),
+      `
       <span class="badge badge-ok">Stored (${esc(body.trustTier)})</span>
       Integrity score: <strong class="num">${esc(body.integrityScore)}/100</strong> ·
       <a href="${esc(body.url)}">View stored run (${esc(body.runId)})</a>
-    `;
+    `,
+    );
   } catch (err) {
-    $("submit-status").innerHTML = `<span class="badge badge-error">Network error</span> ${esc(err.message)}`;
+    safeSetHTML($("submit-status"), `<span class="badge badge-error">Network error</span> ${esc(err.message)}`);
   } finally {
     if (globalThis.turnstile && state.turnstileWidgetId !== null) {
       try {
@@ -470,12 +485,38 @@ function mountTurnstileIfConfigured() {
   document.head.append(script);
 }
 
+async function startPresetRun(presetId, selectedCats) {
+  if (state.running || !selectedCats || selectedCats.length === 0) return;
+  state.metrics = [];
+  renderAllVisuals();
+  const tasks = buildBenchmarkTasks({
+    presetId,
+    selectedCategories: selectedCats,
+    capabilities: state.capabilities,
+    config: state.config,
+  });
+  await runTasks(tasks, presetId);
+}
+
+async function startOriginComparisonRun(presetId = "quick") {
+  if (state.running) return;
+  const tasks = buildFocusedTasks(ORIGIN_COMPARISON_CASES, {
+    presetId,
+    capabilities: state.capabilities,
+    config: state.config,
+  });
+  await runTasks(tasks, "custom");
+}
+
 async function init() {
   const crashNote = readAndClearCrashNote();
   if (crashNote) {
     const banner = $("crash-banner");
     banner.hidden = false;
-    banner.innerHTML = `<strong>Previous run stopped early:</strong> Browser interrupted during <code>${esc(crashNote.caseId)}</code> (${esc(formatBytes(crashNote.payloadBytes))}).`;
+    safeSetHTML(
+      banner,
+      `<strong>Previous run stopped early:</strong> Browser interrupted during <code>${esc(crashNote.caseId)}</code> (${esc(formatBytes(crashNote.payloadBytes))}).`,
+    );
   }
 
   try {
@@ -489,6 +530,12 @@ async function init() {
 
   renderEnvStrip();
   mountTurnstileIfConfigured();
+
+  registerRunnerWebMcpTools({
+    getState: () => state,
+    runPreset: startPresetRun,
+    runOriginComparison: startOriginComparisonRun,
+  });
 
   if (!state.capabilities.crossOriginIsolated) {
     const prompt = new URLSearchParams(location.search).get("prompt");
@@ -507,33 +554,39 @@ async function init() {
     }
   }
 
-  // Populate category checkboxes
+  // Populate category checkboxes using DOM APIs
   const catWrap = $("category-filters");
-  catWrap.innerHTML = CATEGORIES.map(
-    (c) => `<label><input type="checkbox" name="cat" value="${esc(c.id)}" checked> ${esc(c.shortLabel)}</label>`,
-  ).join("");
+  catWrap.replaceChildren(
+    ...CATEGORIES.map((c) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.name = "cat";
+      input.value = c.id;
+      input.checked = true;
+      label.append(input, ` ${c.shortLabel}`);
+      return label;
+    }),
+  );
 
-  // Populate preset select
+  // Populate preset select using DOM APIs
   const presetSelect = $("preset-select");
-  presetSelect.innerHTML = Object.values(PRESETS)
-    .map((p) => `<option value="${esc(p.id)}" ${p.id === "standard" ? "selected" : ""}>${esc(p.label)}</option>`)
-    .join("");
+  presetSelect.replaceChildren(
+    ...Object.values(PRESETS).map((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label;
+      if (p.id === "standard") opt.selected = true;
+      return opt;
+    }),
+  );
 
   $("btn-run-suite").addEventListener("click", () => {
     const presetId = $("preset-select").value;
     const selectedCats = [...document.querySelectorAll('input[name="cat"]:checked')].map(
       (el) => el.value,
     );
-    if (selectedCats.length === 0) return;
-    state.metrics = [];
-    renderAllVisuals();
-    const tasks = buildBenchmarkTasks({
-      presetId,
-      selectedCategories: selectedCats,
-      capabilities: state.capabilities,
-      config: state.config,
-    });
-    void runTasks(tasks, presetId);
+    void startPresetRun(presetId, selectedCats);
   });
 
   $("btn-stop-suite").addEventListener("click", () => {
@@ -544,13 +597,7 @@ async function init() {
   });
 
   $("btn-manual-cross-iframes")?.addEventListener("click", () => {
-    if (state.running) return;
-    const tasks = buildFocusedTasks(ORIGIN_COMPARISON_CASES, {
-      presetId: "quick",
-      capabilities: state.capabilities,
-      config: state.config,
-    });
-    void runTasks(tasks, "custom");
+    void startOriginComparisonRun("quick");
   });
 
   $("btn-manual-popup-same")?.addEventListener("click", () => {
@@ -692,10 +739,6 @@ async function init() {
     ev.preventDefault();
     const metric = state.metrics[Number.parseInt(tr.dataset.metricIndex, 10)];
     if (metric) openMetricDialog(metric);
-  });
-
-  $("dialog-close").addEventListener("click", () => {
-    $("case-detail-dialog").close();
   });
 
   $("btn-submit-run").addEventListener("click", () => void submitRun());

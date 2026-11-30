@@ -7,6 +7,16 @@ export function yieldToBrowser(ms = 4) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function yieldCooperative() {
+  if (
+    typeof globalThis.scheduler !== "undefined" &&
+    typeof globalThis.scheduler.yield === "function"
+  ) {
+    return globalThis.scheduler.yield();
+  }
+  return yieldToBrowser(0);
+}
+
 export function withTimeout(promise, ms, label) {
   let timer = null;
   const timeoutPromise = new Promise((_, reject) => {
@@ -225,13 +235,21 @@ export async function executeBenchmarkQueue(tasks, options) {
       clearActiveCase();
     }
 
+    let uiBudgetDeadline = performance.now() + 50;
     for (const metric of produced) {
       results.push(metric);
       if (onCaseComplete) onCaseComplete(metric, idx, total);
+      if (performance.now() >= uiBudgetDeadline) {
+        await yieldCooperative();
+        uiBudgetDeadline = performance.now() + 50;
+      }
     }
 
     if (onProgress) onProgress(idx + 1, total);
-    await yieldToBrowser(8);
+    await yieldCooperative();
+    if (task.payloadBytes >= 65536) {
+      await yieldToBrowser(8);
+    }
   }
 
   return results;

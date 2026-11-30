@@ -920,6 +920,9 @@ export async function runRealworldCase({ caseId, payloadBytes, warmup, iteration
         let maxFrameGapMs = 0;
         let droppedFrames = 0;
         let loafCount = 0;
+        let maxLoafMs = 0;
+        let totalLoafBlockingMs = 0;
+        const scriptStats = new Map();
         let observer = null;
 
         const tick = (now) => {
@@ -935,7 +938,20 @@ export async function runRealworldCase({ caseId, payloadBytes, warmup, iteration
         if (capabilities.longAnimationFrames) {
           try {
             observer = new PerformanceObserver((list) => {
-              loafCount += list.getEntries().length;
+              for (const entry of list.getEntries()) {
+                loafCount++;
+                if (entry.duration > maxLoafMs) maxLoafMs = entry.duration;
+                if (typeof entry.blockingDuration === "number") {
+                  totalLoafBlockingMs += entry.blockingDuration;
+                }
+                for (const s of entry.scripts || []) {
+                  const key = s.sourceURL || s.invoker || "(inline)";
+                  const cur = scriptStats.get(key) || { sourceURL: key, count: 0, totalDurationMs: 0 };
+                  cur.count++;
+                  cur.totalDurationMs += s.duration || 0;
+                  scriptStats.set(key, cur);
+                }
+              }
             });
             observer.observe({ type: "long-animation-frame", buffered: false });
           } catch {
@@ -1028,6 +1044,12 @@ export async function runRealworldCase({ caseId, payloadBytes, warmup, iteration
             maxFrameGapMs: round2(maxFrameGapMs),
             droppedFrames,
             loafCount,
+            maxLoafMs: round2(maxLoafMs),
+            totalLoafBlockingMs: round2(totalLoafBlockingMs),
+            loafTopScripts: [...scriptStats.values()]
+              .sort((a, b) => b.totalDurationMs - a.totalDurationMs)
+              .slice(0, 5)
+              .map((s) => ({ ...s, totalDurationMs: round2(s.totalDurationMs) })),
           };
           return metric;
         } finally {

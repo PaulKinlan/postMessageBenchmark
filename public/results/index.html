@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
+  <script src="/js/theme-init.js"></script>
   <meta name="description" content="Explore cross-browser Web IPC and postMessage benchmark runs stored in Cloudflare D1, filtered by trust tier, browser engine, and isolation mode.">
   <title>Results Explorer · PostBench</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -21,6 +22,9 @@
         <a href="/methodology/">Methodology</a>
         <a href="https://github.com/PaulKinlan/postMessageBenchmark">GitHub</a>
       </nav>
+      <div class="masthead-actions">
+        <button id="btn-theme-toggle" class="btn btn-sm theme-toggle" type="button" aria-pressed="false">Dark theme</button>
+      </div>
     </div>
   </header>
 
@@ -126,10 +130,12 @@
     </section>
   </main>
 
-  <dialog id="run-detail-dialog" class="detail-dialog" aria-labelledby="run-dialog-title">
+  <dialog id="run-detail-dialog" class="detail-dialog" closedby="any" aria-labelledby="run-dialog-title">
     <div class="dialog-head">
       <h2 id="run-dialog-title">Run Details</h2>
-      <button id="run-dialog-close" class="btn btn-sm" type="button">Close</button>
+      <form method="dialog">
+        <button id="run-dialog-close" class="btn btn-sm" type="submit">Close</button>
+      </form>
     </div>
     <div id="run-dialog-body"></div>
   </dialog>

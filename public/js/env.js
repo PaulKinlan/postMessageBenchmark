@@ -58,6 +58,24 @@ export function probeCapabilities() {
       typeof PerformanceObserver !== "undefined" &&
       Array.isArray(PerformanceObserver.supportedEntryTypes) &&
       PerformanceObserver.supportedEntryTypes.includes("long-animation-frame"),
+    schedulerYield:
+      typeof globalThis.scheduler !== "undefined" &&
+      typeof globalThis.scheduler.yield === "function",
+    visibilityStateEntry: "VisibilityStateEntry" in globalThis,
+    sanitizerApi:
+      typeof Element !== "undefined" && Object.hasOwn(Element.prototype, "setHTML"),
+    popoverApi:
+      typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype,
+    dialogClosedBy:
+      typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype,
+    webMcp: Boolean(
+      (typeof document !== "undefined" &&
+        document.modelContext &&
+        typeof document.modelContext.registerTool === "function") ||
+        (typeof navigator !== "undefined" &&
+          navigator.modelContext &&
+          typeof navigator.modelContext.registerTool === "function"),
+    ),
   };
 }
 
@@ -204,22 +222,70 @@ export class VisibilityTracker {
   constructor() {
     this.changes = 0;
     this._active = false;
+    this._startPerf = 0;
+    this._initiallyHidden = false;
+    this._firstHiddenAtMs = null;
+    this._supportsVisibilityEntry =
+      typeof window !== "undefined" && "VisibilityStateEntry" in window;
     this._onChange = () => {
       if (this._active && document.hidden) {
         this.changes++;
+        if (this._firstHiddenAtMs === null) {
+          this._firstHiddenAtMs = performance.now();
+        }
       }
     };
     document.addEventListener("visibilitychange", this._onChange);
   }
 
   start() {
+    this._startPerf = performance.now();
+    this._initiallyHidden = document.visibilityState === "hidden";
+    this._firstHiddenAtMs = this._initiallyHidden ? this._startPerf : null;
+
+    if (this._supportsVisibilityEntry) {
+      const entries = performance.getEntriesByType("visibility-state");
+      if (entries.length > 0 && entries[0].name === "hidden") {
+        this._initiallyHidden = true;
+        this._firstHiddenAtMs = entries[0].startTime;
+      }
+    }
+
     this.changes = document.hidden ? 1 : 0;
     this._active = true;
   }
 
   stop() {
+    const endPerf = performance.now();
     this._active = false;
+
+    if (this._supportsVisibilityEntry) {
+      const entries = performance.getEntriesByType("visibility-state");
+      if (entries.length > 0) {
+        let count = document.visibilityState === "hidden" ? 1 : 0;
+        let overlapCount = 0;
+        for (const entry of entries) {
+          if (entry.name === "hidden" && entry.startTime >= this._startPerf && entry.startTime <= endPerf) {
+            overlapCount++;
+            if (this._firstHiddenAtMs === null) {
+              this._firstHiddenAtMs = entry.startTime;
+            }
+          }
+        }
+        this.changes = Math.max(this.changes, overlapCount, count);
+      }
+    }
+
     return this.changes;
+  }
+
+  getDetails() {
+    return {
+      initiallyBackgrounded: this._initiallyHidden,
+      firstHiddenAtMs: this._firstHiddenAtMs,
+      changes: this.changes,
+      usedVisibilityStateEntry: this._supportsVisibilityEntry,
+    };
   }
 
   destroy() {

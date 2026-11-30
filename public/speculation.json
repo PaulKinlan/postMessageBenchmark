@@ -1,0 +1,16 @@
+{
+  "prefetch": [
+    {
+      "tag": "postbench-nav",
+      "where": {
+        "and": [
+          { "href_matches": "/*" },
+          { "not": { "href_matches": "/api/*" } },
+          { "not": { "href_matches": "/receivers/*" } },
+          { "not": { "href_matches": "/__bench-sw__/*" } }
+        ]
+      },
+      "eagerness": "moderate"
+    }
+  ]
+}

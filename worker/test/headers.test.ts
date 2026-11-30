@@ -14,6 +14,7 @@ describe("Dual-mode isolation & security headers", () => {
     expect(resp.headers.get("content-security-policy")).toContain("https://peer.postbench.dev");
     expect(resp.headers.get("content-security-policy")).toContain("https://oac.postbench.dev");
     expect(resp.headers.get("content-security-policy")).toContain("https://postmessage-bench-etld.pages.dev");
+    expect(resp.headers.get("speculation-rules")).toBe('"/speculation.json"');
   });
 
   it("redirects www.postbench.dev to apex postbench.dev with 301", async () => {
@@ -27,6 +28,7 @@ describe("Dual-mode isolation & security headers", () => {
   it("omits COOP and COEP on /standard/ and supports ?oac=0 / ?oac=1 toggling", async () => {
     const stdResp = await SELF.fetch("https://example.com/standard/");
     expect(stdResp.status).toBe(200);
+    expect(stdResp.headers.get("speculation-rules")).toBe('"/speculation.json"');
     expect(stdResp.headers.get("cross-origin-opener-policy")).toBeNull();
     expect(stdResp.headers.get("cross-origin-embedder-policy")).toBeNull();
     expect(stdResp.headers.get("origin-agent-cluster")).toBeNull();
@@ -56,5 +58,11 @@ describe("Dual-mode isolation & security headers", () => {
     expect(sharedResp.status).toBe(200);
     expect(sharedResp.headers.get("access-control-allow-origin")).toBe("*");
     expect(sharedResp.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+
+    const specResp = await SELF.fetch("https://example.com/speculation.json");
+    expect(specResp.status).toBe(200);
+    expect(specResp.headers.get("content-type")).toContain("application/speculationrules+json");
+    const specJson = (await specResp.json()) as { prefetch?: Array<{ eagerness?: string }> };
+    expect(specJson.prefetch?.[0]?.eagerness).toBe("moderate");
   });
 });

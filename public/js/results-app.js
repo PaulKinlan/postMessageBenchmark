@@ -1,7 +1,23 @@
 import { BENCHMARK_CATALOG, CATEGORIES, formatBytes } from "/shared/catalog.js";
 import { esc, fmtMs, renderCrossBrowserChart, renderOriginComparison } from "/js/charts.js";
+import { safeSetHTML } from "/js/safe-html.js";
+import "/js/ui-enhancements.js";
+import { registerResultsWebMcpTools } from "/js/webmcp.js";
 
 const $ = (id) => document.getElementById(id);
+
+function populateSelectOptions(selectEl, items, selectedValue = "") {
+  if (!selectEl) return;
+  selectEl.replaceChildren(
+    ...items.map(({ value, label }) => {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      if (value === selectedValue) opt.selected = true;
+      return opt;
+    }),
+  );
+}
 
 const resultsState = {
   summaries: null,
@@ -62,12 +78,11 @@ async function refreshData() {
     const browserSelect = $("filter-browser");
     const prevBrowser = browserSelect.value;
     const known = new Set(["Chrome", "Firefox", "Safari", "Edge", "HeadlessChrome", ...(sumData.browsers || [])]);
-    browserSelect.innerHTML =
-      `<option value="">All browsers</option>` +
-      [...known]
-        .sort()
-        .map((b) => `<option value="${esc(b)}" ${b === prevBrowser ? "selected" : ""}>${esc(b)}</option>`)
-        .join("");
+    populateSelectOptions(
+      browserSelect,
+      [{ value: "", label: "All browsers" }, ...[...known].sort().map((b) => ({ value: b, label: b }))],
+      prevBrowser,
+    );
 
     renderSummaryMatrix(sumData.groups || []);
     renderRunsTable(resultsState.runs);
@@ -101,7 +116,10 @@ function renderComparisonChart() {
 function renderSummaryMatrix(groups) {
   const wrap = $("summary-matrix-wrap");
   if (groups.length === 0) {
-    wrap.innerHTML = `<p class="stat-card-note">No summary metrics stored yet for the selected filters. Run benchmarks on the Playground and submit to D1.</p>`;
+    safeSetHTML(
+      wrap,
+      `<p class="stat-card-note">No summary metrics stored yet for the selected filters. Run benchmarks on the Playground and submit to D1.</p>`,
+    );
     return;
   }
 
@@ -123,7 +141,9 @@ function renderSummaryMatrix(groups) {
     )
     .join("");
 
-  wrap.innerHTML = `
+  safeSetHTML(
+    wrap,
+    `
     <div class="table-wrap">
       <table class="bench-table">
         <caption>Cross-Browser Summary Matrix (Medians across Stored Runs)</caption>
@@ -142,13 +162,14 @@ function renderSummaryMatrix(groups) {
         <tbody>${rows}</tbody>
       </table>
     </div>
-  `;
+  `,
+  );
 }
 
 function renderRunsTable(runs) {
   const wrap = $("runs-table-wrap");
   if (runs.length === 0) {
-    wrap.innerHTML = `<p class="stat-card-note">No stored run records match the current filters.</p>`;
+    safeSetHTML(wrap, `<p class="stat-card-note">No stored run records match the current filters.</p>`);
     return;
   }
 
@@ -168,7 +189,9 @@ function renderRunsTable(runs) {
     )
     .join("");
 
-  wrap.innerHTML = `
+  safeSetHTML(
+    wrap,
+    `
     <div class="table-wrap">
       <table class="bench-table">
         <caption>Stored Benchmark Runs (Click row to inspect full record &amp; proofs)</caption>
@@ -186,24 +209,27 @@ function renderRunsTable(runs) {
         <tbody>${rows}</tbody>
       </table>
     </div>
-  `;
+  `,
+  );
 }
 
 async function openRunDialog(runId) {
   const dlg = $("run-detail-dialog");
   $("run-dialog-title").textContent = `Loading ${runId}...`;
-  $("run-dialog-body").innerHTML = "<p>Fetching run record...</p>";
+  safeSetHTML($("run-dialog-body"), "<p>Fetching run record...</p>");
   dlg.showModal();
 
   try {
     const resp = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}`);
     if (!resp.ok) {
-      $("run-dialog-body").innerHTML = `<p class="banner banner-error">Failed to fetch run (${resp.status}).</p>`;
+      safeSetHTML($("run-dialog-body"), `<p class="banner banner-error">Failed to fetch run (${resp.status}).</p>`);
       return;
     }
     const data = await resp.json();
     $("run-dialog-title").textContent = `${data.runId} · ${data.browserFamily} ${data.browserVersion}`;
-    $("run-dialog-body").innerHTML = `
+    safeSetHTML(
+      $("run-dialog-body"),
+      `
       <p>
         ${trustBadge(data.trustTier)}
         Integrity score: <strong class="num">${esc(data.integrityScore)}/100</strong> ·
@@ -216,23 +242,43 @@ async function openRunDialog(runId) {
         Client elapsed: ${data.clientElapsedMs ?? "?"} ms
       </p>
       <pre tabindex="0"><code>${esc(JSON.stringify(data, null, 2))}</code></pre>
-    `;
+    `,
+    );
   } catch (err) {
-    $("run-dialog-body").innerHTML = `<p class="banner banner-error">${esc(err.message)}</p>`;
+    safeSetHTML($("run-dialog-body"), `<p class="banner banner-error">${esc(err.message)}</p>`);
   }
 }
 
 async function init() {
-  $("filter-category").innerHTML =
-    `<option value="">All categories</option>` +
-    CATEGORIES.map((c) => `<option value="${esc(c.id)}">${esc(c.shortLabel)}</option>`).join("");
+  populateSelectOptions(
+    $("filter-category"),
+    [{ value: "", label: "All categories" }, ...CATEGORIES.map((c) => ({ value: c.id, label: c.shortLabel }))],
+    "",
+  );
 
-  $("chart-case-select").innerHTML = BENCHMARK_CATALOG
-    .map(
-      (c) =>
-        `<option value="${esc(c.caseId)}" ${c.caseId === "worker.postmessage-clone" ? "selected" : ""}>${esc(c.caseId)}${c.manualOnly ? " (manual)" : ""}</option>`,
-    )
-    .join("");
+  populateSelectOptions(
+    $("chart-case-select"),
+    BENCHMARK_CATALOG.map((c) => ({
+      value: c.caseId,
+      label: `${c.caseId}${c.manualOnly ? " (manual)" : ""}`,
+    })),
+    "worker.postmessage-clone",
+  );
+
+  registerResultsWebMcpTools({
+    async fetchSummaries(query = {}) {
+      const p = new URLSearchParams();
+      if (query.browserFamily) p.set("browserFamily", query.browserFamily);
+      if (query.isolationMode) p.set("isolationMode", query.isolationMode);
+      if (query.category) p.set("category", query.category);
+      if (query.trustTier) {
+        p.set("trustTier", query.trustTier);
+        if (query.trustTier === "flagged") p.set("includeFlagged", "true");
+      }
+      const resp = await fetch(`/api/v1/summaries?${p.toString()}`);
+      return await resp.json();
+    },
+  });
 
   $("results-filter-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -255,10 +301,6 @@ async function init() {
       ev.preventDefault();
       void openRunDialog(tr.dataset.runId);
     }
-  });
-
-  $("run-dialog-close").addEventListener("click", () => {
-    $("run-detail-dialog").close();
   });
 
   await refreshData();

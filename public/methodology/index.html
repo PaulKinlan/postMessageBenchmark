@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
+  <script src="/js/theme-init.js"></script>
   <meta name="description" content="PostBench methodology: measurement scopes, Clone vs Transfer semantics, COOP/COEP timer precision, and 6-layer anti-spoofing and trust-tier architecture.">
   <title>Methodology &amp; Anti-Spoofing · PostBench</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -21,6 +22,9 @@
         <a href="/methodology/" aria-current="page">Methodology</a>
         <a href="https://github.com/PaulKinlan/postMessageBenchmark">GitHub</a>
       </nav>
+      <div class="masthead-actions">
+        <button id="btn-theme-toggle" class="btn btn-sm theme-toggle" type="button" aria-pressed="false">Dark theme</button>
+      </div>
     </div>
   </header>
 
@@ -185,5 +189,6 @@
       <span><a href="https://github.com/PaulKinlan/postMessageBenchmark">Source on GitHub</a></span>
     </div>
   </footer>
+  <script type="module" src="/js/ui-enhancements.js"></script>
 </body>
 </html>
