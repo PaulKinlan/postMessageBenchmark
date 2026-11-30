@@ -5,6 +5,10 @@
   "compatibility_date": "2025-06-17",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "build": {
+    "command": "npm run sync:shared",
+    "watch_dir": "./shared"
+  },
   "observability": {
     "enabled": true,
     "logs": {
@@ -23,12 +27,12 @@
     {
       "binding": "DB",
       "database_name": "postmessage-bench-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "730ccea5-4973-4702-80dc-dbe4f907c10a",
       "migrations_dir": "migrations"
     }
   ],
   "vars": {
-    "SERVER_MODE": "local",
+    "SERVER_MODE": "public",
     "SUITE_VERSION": "1.0.0",
     "PEER_ORIGIN": "",
     "TURNSTILE_SITE_KEY": "",

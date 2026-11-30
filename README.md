@@ -56,24 +56,38 @@ npm test
 
 ## Deploying to Cloudflare
 
-1. Create a D1 database and update `database_id` in `wrangler.jsonc`:
-   ```bash
-   npx wrangler d1 create postmessage-bench-db
-   ```
-2. Apply remote migrations:
+This repository is wired to the provisioned Cloudflare Worker and D1 database:
+
+- **Worker name:** `postmessage-benchmark` (`https://postmessage-benchmark.kinlan-test.workers.dev`)
+- **D1 database (`DB`):** `postmessage-bench-db` (`730ccea5-4973-4702-80dc-dbe4f907c10a`)
+- **Production mode:** `SERVER_MODE="public"` in `wrangler.jsonc`
+
+### Attaching Cloudflare Workers Builds (GitHub Autodeploy)
+
+In the Cloudflare Dashboard under **Workers & Pages → `postmessage-benchmark` → Settings → Builds & Deployments**:
+
+- **GitHub Repository:** `PaulKinlan/postMessageBenchmark`
+- **Production branch:** `main`
+- **Build command:** `npm run build`
+- **Deploy command:** `npx wrangler deploy`
+- **Root directory:** `/`
+
+> `wrangler.jsonc` also configures `"build": { "command": "npm run sync:shared" }`, so `public/shared/` is regenerated before asset bundling even if a deploy invokes `npx wrangler deploy` directly.
+
+### Manual Deploy / Fresh Environment Setup
+
+1. Apply remote migrations if deploying schema changes:
    ```bash
    npm run db:migrate:remote
    ```
-3. Configure production secrets and environment mode (`SERVER_MODE="public"` in `wrangler.jsonc` or dashboard):
+2. Configure production secrets (`SESSION_SIGNING_KEY`, `IP_HASH_SALT`, `REPORTER_TOKEN`, and optional `TURNSTILE_SECRET`):
    ```bash
-   npx wrangler secret put SESSION_SIGNING_KEY
-   npx wrangler secret put REPORTER_TOKEN
-   npx wrangler secret put IP_HASH_SALT
-   # Optional Cloudflare Turnstile bot protection:
-   npx wrangler secret put TURNSTILE_SECRET
+   npx wrangler secret put SESSION_SIGNING_KEY --name postmessage-benchmark
+   npx wrangler secret put REPORTER_TOKEN --name postmessage-benchmark
+   npx wrangler secret put IP_HASH_SALT --name postmessage-benchmark
    ```
    Set `PEER_ORIGIN` (a secondary hostname serving `/receivers/frame.html` and `/receivers/popup.html`), `TURNSTILE_SITE_KEY`, and `TURNSTILE_HOSTNAMES` in `wrangler.jsonc` if desired.
-4. Deploy:
+3. Deploy manually:
    ```bash
    npm run deploy
    ```
@@ -81,7 +95,7 @@ npm test
 ## Automated CI Runs (`verified-ci`)
 
 ```bash
-POSTBENCH_URL="https://your-worker.workers.dev" \
+POSTBENCH_URL="https://postmessage-benchmark.kinlan-test.workers.dev" \
 REPORTER_TOKEN="your-secret-token" \
 node scripts/ci-runner.mjs --preset quick
 ```

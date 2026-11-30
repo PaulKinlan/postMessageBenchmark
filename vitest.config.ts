@@ -15,6 +15,7 @@ export default defineWorkersConfig(async () => {
           miniflare: {
             bindings: {
               TEST_MIGRATIONS: migrations,
+              SERVER_MODE: "local",
               REPORTER_TOKEN: "test-ci-reporter-token",
             },
           },
