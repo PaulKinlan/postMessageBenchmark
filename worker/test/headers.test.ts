@@ -11,7 +11,17 @@ describe("Dual-mode isolation & security headers", () => {
     expect(resp.headers.get("origin-agent-cluster")).toBe("?1");
     expect(resp.headers.get("x-content-type-options")).toBe("nosniff");
     expect(resp.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(resp.headers.get("content-security-policy")).toContain("https://peer.postbench.dev");
+    expect(resp.headers.get("content-security-policy")).toContain("https://oac.postbench.dev");
     expect(resp.headers.get("content-security-policy")).toContain("https://postmessage-bench-etld.pages.dev");
+  });
+
+  it("redirects www.postbench.dev to apex postbench.dev with 301", async () => {
+    const resp = await SELF.fetch("https://www.postbench.dev/standard/?oac=0", {
+      redirect: "manual",
+    });
+    expect(resp.status).toBe(301);
+    expect(resp.headers.get("location")).toBe("https://postbench.dev/standard/?oac=0");
   });
 
   it("omits COOP and COEP on /standard/ and supports ?oac=0 / ?oac=1 toggling", async () => {

@@ -159,10 +159,10 @@
 
     <h2>6. <code>Origin-Agent-Cluster</code> &amp; Process-Separation Boundaries</h2>
     <p>
-      Because <code>workers.dev</code> is on the Public Suffix List, subdomains under a single account subdomain
-      (such as <code>postmessage-benchmark.kinlan-test.workers.dev</code> and
-      <code>postmessage-benchmark-peer.kinlan-test.workers.dev</code>) share the same registrable site
-      (<code>eTLD+1 = kinlan-test.workers.dev</code>). Browsers historically grouped same-site origins into a single
+      Same-site cross-origin subdomains (such as <code>postbench.dev</code>,
+      <code>peer.postbench.dev</code> with <code>Origin-Agent-Cluster: ?0</code>, and
+      <code>oac.postbench.dev</code> with <code>Origin-Agent-Cluster: ?1</code>) share the same registrable site
+      (<code>eTLD+1 = postbench.dev</code>). Browsers historically grouped same-site origins into a single
       <strong>site-keyed agent cluster</strong> (and shared renderer process) so legacy synchronous <code>document.domain</code>
       could work.
     </p>
@@ -170,7 +170,8 @@
       Sending <code>Origin-Agent-Cluster: ?1</code> requests an <strong>origin-keyed agent cluster</strong>, disabling
       <code>document.domain</code> relaxation and allowing Chromium (Chrome 88+) and Firefox (138+) to place same-site
       cross-origin frames into separate processes. Conversely, hosting a peer on a completely distinct
-      <code>eTLD+1</code> (such as <code>pages.dev</code> vs <code>workers.dev</code>) triggers full cross-site
+      <code>eTLD+1</code> (<code>https://postmessage-bench-etld.pages.dev</code> on <code>pages.dev</code> vs
+      <code>postbench.dev</code>) triggers full cross-site
       <strong>Site Isolation</strong>. PostBench tests all of these boundaries—plus <code>sandbox="allow-scripts"</code>
       opaque origins, <code>Worker</code>, <code>SharedWorker</code>, and <code>ServiceWorker</code>—both by inspecting
       <code>window.originAgentCluster</code> and empirically spinning the main thread for 25 ms in

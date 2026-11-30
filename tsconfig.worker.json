@@ -15,6 +15,7 @@
   },
   "include": [
     "worker/**/*.ts",
+    "peer-worker/**/*.ts",
     "worker-configuration.d.ts",
     "shared/**/*.js"
   ],

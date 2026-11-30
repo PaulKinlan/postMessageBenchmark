@@ -58,7 +58,8 @@ npm test
 
 This repository is wired to the provisioned Cloudflare Worker and D1 database:
 
-- **Worker name:** `postmessage-benchmark` (`https://postmessage-benchmark.kinlan-test.workers.dev`)
+- **Worker name:** `postmessage-benchmark` (`https://postbench.dev` / `https://postmessage-benchmark.kinlan-test.workers.dev`)
+- **Cross-origin peers:** `https://peer.postbench.dev` (`OAC: ?0`), `https://oac.postbench.dev` (`OAC: ?1`), and `https://postmessage-bench-etld.pages.dev` (cross-site `eTLD+1`)
 - **D1 database (`DB`):** `postmessage-bench-db` (`730ccea5-4973-4702-80dc-dbe4f907c10a`)
 - **Production mode:** `SERVER_MODE="public"` in `wrangler.jsonc`
 
@@ -97,7 +98,7 @@ In the Cloudflare Dashboard under **Workers & Pages → `postmessage-benchmark` 
 ## Automated CI Runs (`verified-ci`)
 
 ```bash
-POSTBENCH_URL="https://postmessage-benchmark.kinlan-test.workers.dev" \
+POSTBENCH_URL="https://postbench.dev" \
 REPORTER_TOKEN="your-secret-token" \
 node scripts/ci-runner.mjs --preset quick
 ```

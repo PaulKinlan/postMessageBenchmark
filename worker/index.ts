@@ -99,6 +99,9 @@ function applySecurityHeaders(response: Response, url: URL, env: AppEnv, serverM
 export default {
   async fetch(request: Request, env: AppEnv): Promise<Response> {
     const url = new URL(request.url);
+    if (url.hostname === "www.postbench.dev") {
+      return Response.redirect(`https://postbench.dev${url.pathname}${url.search}`, 301);
+    }
     const serverMode = resolveServerMode(env.SERVER_MODE);
 
     try {

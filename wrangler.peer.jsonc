@@ -4,6 +4,9 @@
   "main": "peer-worker/index.ts",
   "compatibility_date": "2025-06-17",
   "workers_dev": true,
+  "routes": [
+    { "pattern": "peer.postbench.dev", "custom_domain": true }
+  ],
   "build": {
     "command": "npm run sync:shared",
     "watch_dir": "./shared"
@@ -16,6 +19,7 @@
     "not_found_handling": "404-page"
   },
   "vars": {
-    "OAC_HEADER": "?0"
+    "OAC_HEADER": "?0",
+    "MAIN_ORIGIN": "https://postbench.dev"
   }
 }

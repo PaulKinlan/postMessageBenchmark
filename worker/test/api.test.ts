@@ -112,8 +112,8 @@ describe("Worker API + D1 Persistence + Anti-Spoofing", () => {
     };
     expect(cJson.suiteVersion).toBe("1.0.0");
     expect(cJson.isolationModes).toEqual(["isolated", "standard"]);
-    expect(cJson.peerOrigin).toBe("https://postmessage-benchmark-peer.kinlan-test.workers.dev");
-    expect(cJson.oacPeerOrigin).toBe("https://postmessage-benchmark-oac.kinlan-test.workers.dev");
+    expect(cJson.peerOrigin).toBe("https://peer.postbench.dev");
+    expect(cJson.oacPeerOrigin).toBe("https://oac.postbench.dev");
     expect(cJson.crossSitePeerOrigin).toBe("https://postmessage-bench-etld.pages.dev");
   });
 
